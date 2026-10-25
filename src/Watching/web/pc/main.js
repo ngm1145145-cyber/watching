@@ -7,9 +7,9 @@
   var statPill = $('statPill'), detailPill = $('detailPill'), reconnectBox = $('reconnect'), loginErr = $('loginErr');
 
   var qualities = [
-    { q: 45, w: 1080, fps: 12, label: '流畅' },
-    { q: 65, w: 1600, fps: 20, label: '中' },
-    { q: 85, w: 0, fps: 30, label: '高清' }
+    { q: 60, w: 1600, fps: 20, label: '流畅' },
+    { q: 80, w: 2560, fps: 30, label: '中' },
+    { q: 92, w: 0, fps: 60, label: '高清' }
   ];
   var qualityLevel = 1;
   var hudTimer = null;

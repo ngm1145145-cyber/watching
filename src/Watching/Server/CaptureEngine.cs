@@ -126,14 +126,27 @@ public sealed class CaptureEngine : IDisposable
         }
     }
 
-    /// <summary>等待比 sinceSeq 更新的一帧，最多等 timeoutMs 毫秒。</summary>
+    /// <summary>
+    /// 等待比 sinceSeq 更新的一帧，最多等 timeoutMs 毫秒。
+    ///
+    /// 这里**不能再共用抓屏线程的 _signal**：抓屏线程节流时每轮都会 Reset 它，
+    /// 会把发给客户端的唤醒吃掉 —— 结果是发送循环每帧白等满 400ms，
+    /// 实测「有动画也只发 0.7fps」。改成短间隔轮询：4ms 一次，代价可以忽略，
+    /// 但不再依赖那个被两边争用的事件。
+    /// </summary>
     public bool WaitForFrame(long sinceSeq, int timeoutMs)
     {
+        if (Interlocked.Read(ref _seq) > sinceSeq) return true;
         if (!Active) return false;
-        if (Interlocked.Read(ref _seq) > sinceSeq) return true;
-        _signal.Reset();
-        if (Interlocked.Read(ref _seq) > sinceSeq) return true;
-        return _signal.Wait(timeoutMs);
+
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < timeoutMs)
+        {
+            if (Interlocked.Read(ref _seq) > sinceSeq) return true;
+            if (!Active) return false;
+            Thread.Sleep(4);
+        }
+        return Interlocked.Read(ref _seq) > sinceSeq;
     }
 
     private void Loop()
@@ -143,8 +156,9 @@ public sealed class CaptureEngine : IDisposable
         {
             if (_subscribers <= 0)
             {
-                _signal.Wait(1000);
+                // 先清再等：订阅时 Set 才能立刻把这条线程叫醒
                 _signal.Reset();
+                _signal.Wait(1000);
                 _framesSinceTick = 0;
                 continue;
             }
@@ -157,8 +171,8 @@ public sealed class CaptureEngine : IDisposable
             catch (Exception ex)
             {
                 Log.Error("抓屏失败", ex);
-                _signal.Wait(500);
                 _signal.Reset();
+                _signal.Wait(500);
                 continue;
             }
             long elapsed = _clock.ElapsedMilliseconds - start;
@@ -179,8 +193,13 @@ public sealed class CaptureEngine : IDisposable
                 _lastFpsTick = now;
             }
 
-            if (wait > 1) _signal.Wait(wait);
-            else _signal.Reset();
+            // 节流等待：先清再等，保证「订阅 / 请求关键帧 / 改设置」的 Set 能立刻生效。
+            // 注意别在没等待的时候 Reset（那会把别人刚发的唤醒吃掉）。
+            if (wait > 1)
+            {
+                _signal.Reset();
+                _signal.Wait(wait);
+            }
         }
         Log.Write("抓屏线程退出");
     }
@@ -291,7 +310,8 @@ public sealed class CaptureEngine : IDisposable
                 _latestFullH = h;
             }
         }
-        _signal.Set();
+        // 这里不再 _signal.Set()：那个事件现在只用来唤醒抓屏线程自己（订阅/请求关键帧），
+        // 客户端等新帧改用 WaitForFrame 的短轮询，免得两边的语义互相打架。
     }
 
     /// <summary>最近一次整帧（关键帧）的快照，供「还没有基准画面」的客户端直接取用。</summary>

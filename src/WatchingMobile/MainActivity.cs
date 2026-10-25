@@ -28,9 +28,9 @@ public class MainActivity : Activity
 {
     private const string Tag = "Watching";
     private const string PrefsName = "watching";
-    private static readonly int[] QualityLevels = { 45, 65, 85 };
-    private static readonly int[] FpsLevels = { 12, 20, 30 };
-    private static readonly int[] WidthLevels = { 1080, 1600, 0 };
+    private static readonly int[] QualityLevels = { 60, 80, 92 };
+    private static readonly int[] FpsLevels = { 20, 30, 60 };
+    private static readonly int[] WidthLevels = { 1600, 2560, 0 };
     private static readonly string[] QualityNames = { "流畅", "中", "高清" };
 
     private ISharedPreferences _prefs;

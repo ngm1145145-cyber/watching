@@ -196,9 +196,9 @@ public partial class ScreenView : UserControl
         _qualityLevel = (_qualityLevel + 1) % 3;
         switch (_qualityLevel)
         {
-            case 0: _client.SetQuality(45, 12, 1080); QualityButton.Content = "画质:流畅"; break;
-            case 1: _client.SetQuality(65, 20, 1600); QualityButton.Content = "画质:中"; break;
-            default: _client.SetQuality(85, 30, 0); QualityButton.Content = "画质:高清"; break;
+            case 0: _client.SetQuality(60, 20, 1600); QualityButton.Content = "画质:流畅"; break;
+            case 1: _client.SetQuality(80, 30, 2560); QualityButton.Content = "画质:中"; break;
+            default: _client.SetQuality(92, 60, 0); QualityButton.Content = "画质:高清"; break;
         }
     }
 

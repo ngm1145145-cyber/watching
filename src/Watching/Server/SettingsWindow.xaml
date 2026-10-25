@@ -69,7 +69,7 @@
                                 <ColumnDefinition Width="70" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="发送宽度" VerticalAlignment="Center" />
-                            <Slider x:Name="WidthSlider" Grid.Column="1" Minimum="480" Maximum="3840" TickFrequency="80"
+                            <Slider x:Name="WidthSlider" Grid.Column="1" Minimum="480" Maximum="7680" TickFrequency="80"
                                     IsSnapToTickEnabled="True" VerticalAlignment="Center"
                                     ValueChanged="Width_Changed" />
                             <TextBlock x:Name="WidthText" Grid.Column="2" VerticalAlignment="Center"

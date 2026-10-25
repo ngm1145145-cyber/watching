@@ -330,11 +330,12 @@ public sealed class ClientConnection : IDisposable
                     engine.SubscriberCount <= 1)
                 {
                     // 只有一个客户端才自适应：多个客户端共用同一条抓屏流时，
-                    // 给一个慢客户端降画质会连带把别人也降了
+                    // 给一个慢客户端降画质会连带把别人也降了。
+                    // 下限 55：宁可掉帧也别把画面糊掉（以前会一路降到 40，清晰度和体验双输）
                     int targetFrameMs = (int)(1000.0 / Math.Max(1, _fps));
-                    if (_sendMs > targetFrameMs * 0.8 && effectiveQuality > 40)
+                    if (_sendMs > targetFrameMs * 0.8 && effectiveQuality > 55)
                     {
-                        effectiveQuality = Math.Max(40, effectiveQuality - 8);
+                        effectiveQuality = Math.Max(55, effectiveQuality - 8);
                         engine.SetQuality(effectiveQuality);
                         engine.RequestKeyFrame();   // 画质变了要重发整帧，否则拼出来的画面是花的
                         Log.Write($"链路拥塞（发送 {_sendMs:F0}ms）→ 自动降画质到 {effectiveQuality}");

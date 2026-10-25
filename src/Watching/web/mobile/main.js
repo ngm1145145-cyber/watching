@@ -13,9 +13,9 @@
   var viewer = null;
   var qualityLevel = 1; // 0 流畅 / 1 中 / 2 高清
   var qualities = [
-    { q: 45, w: 1080, label: '流畅' },
-    { q: 65, w: 1600, label: '中' },
-    { q: 85, w: 0, label: '高清' }
+    { q: 60, w: 1600, label: '流畅' },
+    { q: 80, w: 2560, label: '中' },
+    { q: 92, w: 0, label: '高清' }
   ];
   var hudTimer = null;
   var pseudoFull = false;

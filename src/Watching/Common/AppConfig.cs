@@ -9,7 +9,7 @@ namespace Watching.Common;
 public sealed class AppConfig
 {
     /// <summary>程序版本号（握手、自动发现公告、Release 说明都用它，改版本只改这里）。</summary>
-    public const string AppVersion = "1.0.11";
+    public const string AppVersion = "1.0.12";
 
     /// <summary>监听端口。</summary>
     public int Port { get; set; } = 8899;
@@ -17,10 +17,14 @@ public sealed class AppConfig
     /// <summary>最大帧率。</summary>
     public int Fps { get; set; } = 20;
 
-    /// <summary>JPEG 画质 30-95。</summary>
-    public int Quality { get; set; } = 70;
+    /// <summary>JPEG 画质 20-95（越高越清晰、流量越大）。</summary>
+    public int Quality { get; set; } = 75;
 
-    /// <summary>发送给客户端的最大宽度（0 = 原始分辨率）。</summary>
+    /// <summary>
+    /// 发送给客户端的最大宽度（0 = 原始分辨率）。
+    /// 上限放到 7680：4K/8K 显示器也能按原始分辨率发送，想要更清晰就调大它。
+    /// 注意：只有「屏幕本身比这个值宽」时调大才有意义。
+    /// </summary>
     public int MaxWidth { get; set; } = 1600;
 
     /// <summary>是否允许客户端远程控制鼠标键盘（默认关闭）。</summary>
