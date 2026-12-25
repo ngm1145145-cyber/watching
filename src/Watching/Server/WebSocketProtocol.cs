@@ -80,7 +80,7 @@ public static class FramePacket
 
     /// <summary>解析一个二进制帧（整帧或增量都支持）。</summary>
     public static bool TryParsePacket(byte[] data, out Parsed parsed)
-    {
+    { using (Watching.Common.Trace.Enter("FramePacket.TryParsePacket")) {
         parsed = null;
         if (!TryUnpack(data, out long seq, out Meta meta, out int bodyOffset)) return false;
         if (meta == null) return false;
@@ -133,11 +133,11 @@ public static class FramePacket
 
         parsed = new Parsed { Sequence = seq, Meta = meta, PacketData = data, Tiles = final };
         return true;
-    }
+    } }
 
     /// <summary>打包一帧：4 字节魔数 + 8 字节序号 + 256 字节 JSON 元数据 + JPEG。</summary>
     public static byte[] Pack(long seq, Meta meta, byte[] jpeg)
-    {
+    { using (Watching.Common.Trace.Enter("FramePacket.Pack")) {
         var json = JsonSerializer.SerializeToUtf8Bytes(meta, Opts);
         if (json.Length > MetaSize) throw new InvalidOperationException("元数据过大");
 
@@ -148,14 +148,14 @@ public static class FramePacket
         Array.Copy(json, 0, buf, 12, json.Length);
         Array.Copy(jpeg, 0, buf, HeaderSize, jpeg.Length);
         return buf;
-    }
+    } }
 
     /// <summary>
     /// 组装 268 字节的帧头（4 字节魔数 + 8 字节序号 + 256 字节 JSON），写到调用方给的缓冲里。
     /// 复用同一个 byte[] 就不需要每帧分配。
     /// </summary>
     public static bool WriteMetaHeader(byte[] buffer, long seq, Meta meta)
-    {
+    { using (Watching.Common.Trace.Enter("FramePacket.WriteMetaHeader")) {
         if (buffer == null || buffer.Length < HeaderSize) return false;
 
         var json = JsonSerializer.SerializeToUtf8Bytes(meta, Opts);
@@ -167,10 +167,10 @@ public static class FramePacket
         Array.Clear(buffer, 12, MetaSize);
         Array.Copy(json, 0, buffer, 12, json.Length);
         return true;
-    }
+    } }
 
     public static bool TryUnpack(byte[] data, out long seq, out Meta meta, out int jpegOffset)
-    {
+    { using (Watching.Common.Trace.Enter("FramePacket.TryUnpack")) {
         seq = 0; meta = null; jpegOffset = 0;
         if (data == null || data.Length < HeaderSize) return false;
         if (data[0] != 'W' || data[1] != 'F' || data[2] != '0' || data[3] != '1') return false;
@@ -188,7 +188,7 @@ public static class FramePacket
         }
         jpegOffset = HeaderSize;
         return meta != null;
-    }
+    } }
 }
 
 /// <summary>极简 WebSocket 服务端实现（RFC6455，仅服务端方向）。</summary>
@@ -210,11 +210,24 @@ public static class WebSocketProtocol
         return Convert.ToBase64String(sha.ComputeHash(Encoding.ASCII.GetBytes(key + Guid)));
     }
 
-    public static async System.Threading.Tasks.Task WriteFrameAsync(NetworkStream stream, byte[] payload,
+    public static async System.Threading.Tasks.Task WriteFrameAsync(Stream stream, byte[] payload,
         int opCode = OpBinary, System.Threading.CancellationToken ct = default)
     {
         payload ??= Array.Empty<byte>();
-        int len = payload.Length;
+        await WriteFrameAsync(stream, payload, payload.Length, opCode, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 只写缓冲里前 count 个字节。发送帧时把「帧头 + 数据」拼进一个复用缓冲，
+    /// 这里再一次性写 socket —— 一帧只有一次写调用，也不用每帧新分配大数组。
+    /// </summary>
+    public static async System.Threading.Tasks.Task WriteFrameAsync(Stream stream, byte[] payload,
+        int count, int opCode, System.Threading.CancellationToken ct = default)
+    {
+        if (payload == null || count <= 0) return;
+        if (count > payload.Length) count = payload.Length;
+
+        int len = count;
         int headerLen = len < 126 ? 2 : (len <= ushort.MaxValue ? 4 : 10);
         var header = new byte[headerLen];
         header[0] = (byte)(0x80 | (opCode & 0x0F));
@@ -230,21 +243,23 @@ public static class WebSocketProtocol
             BinaryPrimitives.WriteUInt64BigEndian(header.AsSpan(2, 8), (ulong)len);
         }
 
-        await stream.WriteAsync(header, ct).ConfigureAwait(false);
-        if (len > 0) await stream.WriteAsync(payload, ct).ConfigureAwait(false);
+        // 帧头正好 2/4/10 字节，和 payload 开头是不同数组，所以要两次写；
+        // 但 payload 只写一次（以前是「帧头一次 + 拼好的大数组一次」，且大数组每帧都要新建）
+        await Compat.WriteAsync(stream, header, 0, header.Length, ct).ConfigureAwait(false);
+        await Compat.WriteAsync(stream, payload, 0, count, ct).ConfigureAwait(false);
     }
 
-    public static System.Threading.Tasks.Task WriteTextAsync(NetworkStream stream, string text,
+    public static System.Threading.Tasks.Task WriteTextAsync(Stream stream, string text,
         System.Threading.CancellationToken ct = default)
-        => WriteFrameAsync(stream, Utf8.GetBytes(text ?? ""), OpText, ct);
+        { using (Watching.Common.Trace.Enter("FramePacket.WriteTextAsync")) { return WriteFrameAsync(stream, Utf8.GetBytes(text ?? ""), OpText, ct); } }
 
     /// <summary>
     /// 直接把「268 字节帧头 + JPEG」写出去，不做中间拼接拷贝。
     /// 注意：WebSocket 帧长必须是 <b>头 + JPEG 的总长</b>（这里曾经漏算头导致客户端解析错位）。
     /// </summary>
-    public static async System.Threading.Tasks.Task WritePacketAsync(NetworkStream stream, byte[] jpeg,
+    public static async System.Threading.Tasks.Task WritePacketAsync(Stream stream, byte[] jpeg,
         byte[] header268, System.Threading.CancellationToken ct = default)
-    {
+    { using (Watching.Common.Trace.Enter("FramePacket.WritePacketAsync")) {
         int payloadLen = header268.Length + jpeg.Length;
 
         int headerLen = 2 + (payloadLen < 126 ? 0 : (payloadLen <= ushort.MaxValue ? 2 : 8));
@@ -266,13 +281,13 @@ public static class WebSocketProtocol
             BinaryPrimitives.WriteUInt64BigEndian(wsHeader.AsSpan(2, 8), (ulong)payloadLen);
         }
 
-        await stream.WriteAsync(wsHeader, ct).ConfigureAwait(false);
-        await stream.WriteAsync(header268, ct).ConfigureAwait(false);
-        await stream.WriteAsync(jpeg, ct).ConfigureAwait(false);
-    }
+        await Compat.WriteAsync(stream, wsHeader, 0, wsHeader.Length, ct).ConfigureAwait(false);
+        await Compat.WriteAsync(stream, header268, 0, header268.Length, ct).ConfigureAwait(false);
+        await Compat.WriteAsync(stream, jpeg, 0, jpeg.Length, ct).ConfigureAwait(false);
+    } }
 
     public static async System.Threading.Tasks.Task<(int opCode, byte[] payload)> ReadFrameAsync(
-        NetworkStream stream, System.Threading.CancellationToken ct = default)
+        Stream stream, System.Threading.CancellationToken ct = default)
     {
         var head = await ReadExactAsync(stream, 2, ct).ConfigureAwait(false);
         int b0 = head[0], b1 = head[1];
@@ -308,17 +323,19 @@ public static class WebSocketProtocol
         return (op, payload);
     }
 
-    private static async System.Threading.Tasks.Task<byte[]> ReadExactAsync(NetworkStream stream, int count,
+    private static async System.Threading.Tasks.Task<byte[]> ReadExactAsync(Stream stream, int count,
         System.Threading.CancellationToken ct)
-    {
+    { using (Watching.Common.Trace.Enter("FramePacket.ReadExactAsync")) {
         var buf = new byte[count];
         int off = 0;
         while (off < count)
         {
-            int n = await stream.ReadAsync(buf.AsMemory(off, count - off), ct).ConfigureAwait(false);
+            int n = await Compat.ReadAsync(stream, buf, off, count - off, ct).ConfigureAwait(false);
             if (n <= 0) throw new IOException("连接已关闭");
             off += n;
         }
         return buf;
-    }
+    } }
 }
+
+// TracePatch:done

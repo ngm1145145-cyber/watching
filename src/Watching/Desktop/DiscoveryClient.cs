@@ -25,10 +25,9 @@ public sealed class DiscoveredServer
     [JsonPropertyName("clients")] public int Clients { get; set; }
     [JsonPropertyName("os")] public string OS { get; set; }
 
-    public string Describe() =>
-        $"{MachineName ?? "?"} ({Host}:{Port})" +
+    public string Describe() { using (Watching.Common.Trace.Enter("DiscoveredServer.Describe")) { return $"{MachineName ?? "?"} ({Host}:{Port})" +
         (PasswordRequired == 1 ? " · 需要密码" : "") +
-        (Clients > 0 ? $" · {Clients} 人在看" : "");
+        (Clients > 0 ? $" · {Clients} 人在看" : ""); } }
 }
 
 /// <summary>
@@ -47,7 +46,7 @@ public static class DiscoveryClient
     /// <summary>搜索局域网内的服务端。timeoutMs 内收到几个就返回几个。</summary>
     public static async Task<List<DiscoveredServer>> SearchAsync(int port = 8899, int timeoutMs = 2500,
         CancellationToken ct = default)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveredServer.SearchAsync")) {
         var found = new Dictionary<string, DiscoveredServer>();
 
         using var udp = new UdpClient();
@@ -67,11 +66,11 @@ public static class DiscoveryClient
             catch { }
         }
 
-        var deadline = Environment.TickCount64 + timeoutMs;
+        var deadline = Compat.NowMs + timeoutMs;
 
-        while (Environment.TickCount64 < deadline && !ct.IsCancellationRequested)
+        while (Compat.NowMs < deadline && !ct.IsCancellationRequested)
         {
-            int remain = (int)Math.Max(1, deadline - Environment.TickCount64);
+            int remain = (int)Math.Max(1, deadline - Compat.NowMs);
             var receiveTask = udp.ReceiveAsync();
             var done = await Task.WhenAny(receiveTask, Task.Delay(Math.Min(remain, 400), ct)).ConfigureAwait(false);
             if (done != receiveTask) continue;
@@ -91,10 +90,10 @@ public static class DiscoveryClient
         }
 
         return found.Values.OrderBy(s => s.MachineName).ToList();
-    }
+    } }
 
     private static IEnumerable<IPAddress> SubnetBroadcasts()
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveredServer.SubnetBroadcasts")) {
         var list = new List<IPAddress>();
         try
         {
@@ -120,5 +119,7 @@ public static class DiscoveryClient
         }
         catch { }
         return list;
-    }
+    } }
 }
+
+// TracePatch:done

@@ -121,28 +121,31 @@ public sealed class ScreenClient : IDisposable
                 attempt = 0;
                 SetState(ScreenClientState.Connected);
 
-                await session.SendTextAsync(new ClientMessage
+                var helloJson = new ClientMessage
                 {
                     Type = "hello",
                     Kind = "mobile",
                     Name = ClientName,
-                    Version = "1.0.12"
-                }.ToJson(), ct).ConfigureAwait(false);
+                    Version = "1.0.13"
+                }.ToJson();
+                await session.SendTextAsync(helloJson, ct).ConfigureAwait(false);
+                if (DebugMode.Enabled) DebugMode.Net("发送", Peer(), helloJson.Length, helloJson);
 
                 // hello 之后自己的 session 才稳稳存在，这时才能把用户选的画质发过去。
                 // 以前是在 Start() 里紧接着发的，那时 _session 还是 null，等于永远没发，
                 // 结果按钮写着「高清」而实际流还是服务端默认画质。
                 if (_desiredQuality > 0)
                 {
-                    await session.SendTextAsync(new ClientMessage
+                    var qualityJson = new ClientMessage
                     {
                         Type = "quality",
                         Quality = _desiredQuality,
                         Fps = _desiredFps > 0 ? _desiredFps : (int?)null,
                         MaxWidth = _desiredWidth
-                    }.ToJson(), ct).ConfigureAwait(false);
+                    }.ToJson();
+                    await session.SendTextAsync(qualityJson, ct).ConfigureAwait(false);
+                    if (DebugMode.Enabled) DebugMode.Net("发送", Peer(), qualityJson.Length, qualityJson);
                 }
-
                 _statTick = Environment.TickCount64;
                 await ReceiveLoopAsync(session, ct).ConfigureAwait(false);
             }
@@ -208,10 +211,13 @@ public sealed class ScreenClient : IDisposable
                     break;
 
                 case WsSession.Op.Text:
+                    // Debug 模式（#14/#21）：每条控制消息记一行，方便对着服务端日志排查
+                    if (DebugMode.Enabled) DebugMode.Net("收到", Peer(), payload.Length, Preview(payload));
                     HandleText(Encoding.UTF8.GetString(payload));
                     break;
 
                 case WsSession.Op.Binary:
+                    if (DebugMode.Enabled) DebugMode.Net("收到帧", Peer(), payload.Length, FrameHint(payload));
                     HandleFrame(payload);
                     break;
             }
@@ -331,6 +337,7 @@ public sealed class ScreenClient : IDisposable
         var session = _session;
         if (session == null || msg == null) return;
 
+        string json = msg.ToJson();
         bool isMove = string.Equals(msg.Kind, "move", StringComparison.OrdinalIgnoreCase);
 
         if (isMove)
@@ -347,16 +354,62 @@ public sealed class ScreenClient : IDisposable
             session = _session;
             if (session == null) return;
 
+            // Debug 模式（#14/#21）：每条发出去的控制消息都记一行（键鼠、画质、命令）
+            if (DebugMode.Enabled) DebugMode.Net("发送", Peer(), json.Length, json);
+
             using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-            session.SendTextAsync(msg.ToJson(), timeout.Token).GetAwaiter().GetResult();
+            session.SendTextAsync(json, timeout.Token).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
             if (!isMove) _lastError = "发送失败：" + ex.Message;
+            if (DebugMode.Enabled) DebugMode.Write("NET", "发送失败：" + ex.Message);
         }
         finally
         {
             try { _sendGate.Release(); } catch { }
+        }
+    }
+
+    /// <summary>Debug 日志里的「对端」写法。</summary>
+    private string Peer() => Host + ":" + Port;
+
+    /// <summary>控制消息最多记这么多字符，别让一条超长命令把日志写爆。</summary>
+    private static string Preview(byte[] payload, int max = 240)
+    {
+        try
+        {
+            string text = Encoding.UTF8.GetString(payload);
+            return text.Length <= max ? text : text.Substring(0, max) + "…";
+        }
+        catch
+        {
+            return "(无法解码)";
+        }
+    }
+
+    /// <summary>
+    /// 画面帧的日志：只读帧头里的序号 + 元数据（整帧/增量、尺寸），
+    /// 不调用 FramePacket.TryParse —— 那会把每个分块的 JPEG 都复制一遍，
+    /// Debug 期间等于把解码工作量翻倍。
+    /// </summary>
+    private static string FrameHint(byte[] payload)
+    {
+        try
+        {
+            if (payload == null || payload.Length < FramePacket.HeaderSize) return "帧头不完整";
+
+            long seq = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(payload.AsSpan(4, 8));
+
+            int len = 0;
+            while (len < FramePacket.MetaSize && payload[12 + len] != 0) len++;
+            string meta = Encoding.UTF8.GetString(payload, 12, len);
+
+            return $"seq={seq} meta={meta}";
+        }
+        catch
+        {
+            return "无法解析";
         }
     }
 

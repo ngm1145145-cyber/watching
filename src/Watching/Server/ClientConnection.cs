@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,7 +19,7 @@ namespace Watching.Server;
 public sealed class ClientConnection : IDisposable
 {
     private readonly TcpClient _tcp;
-    private readonly NetworkStream _stream;
+    private readonly Stream _stream;
     private readonly CaptureHub _hub;
     private readonly AppConfig _config;
     private readonly ServerHost _host;
@@ -43,6 +44,15 @@ public sealed class ClientConnection : IDisposable
     private long _framesDropped;
     private long _lastSentSeq = -1;
 
+    // ---- #13 访问记录用的累计收发字节 ----
+    // 注意不能复用 _bytesInWindow：它是「每秒窗口计数」，统计完就清零，
+    // 这里要的是整条连接从头到尾的总量，而且接收线程也会写，所以要 Interlocked。
+    private long _bytesOutTotal;
+    private long _bytesInTotal;
+
+    /// <summary>客户端在 hello 里上报的版本号（老客户端可能没有，留空）。</summary>
+    private string _clientVersion = "";
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
@@ -58,7 +68,7 @@ public sealed class ClientConnection : IDisposable
     public int TargetFps => _fps;
     public Rectangle Crop => _crop;
 
-    public ClientConnection(TcpClient tcp, NetworkStream stream, CaptureHub hub, AppConfig config, ServerHost host)
+    public ClientConnection(TcpClient tcp, Stream stream, CaptureHub hub, AppConfig config, ServerHost host)
     {
         _tcp = tcp;
         _stream = stream;
@@ -72,16 +82,16 @@ public sealed class ClientConnection : IDisposable
     }
 
     public void Start()
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.Start")) {
         AttachStream();
         _sendTask = Task.Run(SendLoopAsync);
         _recvTask = Task.Run(ReceiveLoopAsync);
-    }
+    } }
 
     // ---------------- 抓屏流绑定 ----------------
 
     private void AttachStream()
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.AttachStream")) {
         var stream = _hub.Acquire(_quality, _fps, _maxWidth, _crop);
         var old = Interlocked.Exchange(ref _streamRef, stream);
         if (old != null)
@@ -93,33 +103,46 @@ public sealed class ClientConnection : IDisposable
         if (DebugSend)
             Log.Write($"[SENDDBG] {Id} ATTACH key={stream.Key} eng={stream.Engine.Sequence} " +
                       $"subs={stream.Engine.SubscriberCount} sent={_lastSentSeq}");
-    }
+    } }
 
     /// <summary>置 WATCHING_DEBUG_SEND=1 可以打印发送循环的每次判断，排查「连上没画面」用。</summary>
     internal static readonly bool DebugSend =
         Environment.GetEnvironmentVariable("WATCHING_DEBUG_SEND") == "1";
 
     private void DetachStream()
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.DetachStream")) {
         var old = Interlocked.Exchange(ref _streamRef, null);
         if (old != null) _hub.Release(old);
-    }
+    } }
 
     // ---------------- 发送 ----------------
 
     /// <summary>把一条文本消息排进发送队列（线程安全，可从任意线程调用）。</summary>
     public void QueueText(ServerMessage msg)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.QueueText")) {
         try
         {
             var json = JsonSerializer.Serialize(msg, JsonOpts);
-            _textQueue.Enqueue(Encoding.UTF8.GetBytes(json));
+            var payload = Encoding.UTF8.GetBytes(json);
+            _textQueue.Enqueue(payload);
+            Interlocked.Add(ref _bytesOutTotal, payload.Length);
+            NetLog("OUT", payload.Length, "text");
         }
         catch (Exception ex)
         {
             Log.Error("序列化服务端消息失败", ex);
         }
-    }
+    } }
+
+    /// <summary>
+    /// #20 网络传输日志。Debug 模式没开时第一行就返回：不做字符串拼接、不分配，
+    /// 所以可以在每条消息的热路径上调用。
+    /// </summary>
+    private void NetLog(string direction, int bytes, string detail)
+    { using (Watching.Common.Trace.Enter("ClientConnection.NetLog")) {
+        if (!DebugMode.Enabled) return;
+        DebugMode.Net(direction, RemoteAddress, bytes, detail);
+    } }
 
     /// <summary>
     /// 发送循环。做了几处传输层优化：
@@ -153,6 +176,7 @@ public sealed class ClientConnection : IDisposable
                     pingClock.Restart();
                     await WebSocketProtocol.WriteFrameAsync(_stream, Array.Empty<byte>(),
                         WebSocketProtocol.OpPing, _cts.Token).ConfigureAwait(false);
+                    NetLog("OUT", 0, "ping");
                 }
 
                 // 3) 服务端远程控制状态变化时通知客户端
@@ -181,11 +205,11 @@ public sealed class ClientConnection : IDisposable
                     if (stream.Engine.TryGetLatestFull(out var fullDelta, out long fullSeq, out int fw, out int fh) &&
                         fullDelta != null)
                     {
-                        var fullPacket = BuildFullFramePacket(fullSeq, fullDelta, effectiveQuality, stream, fw, fh);
-                        if (fullPacket != null)
+                        int keyLen = BuildFullFramePacket(fullSeq, fullDelta, effectiveQuality, stream, fw, fh);
+                        if (keyLen > 0)
                         {
-                            await WebSocketProtocol.WriteFrameAsync(_stream, fullPacket, WebSocketProtocol.OpBinary, _cts.Token)
-                                .ConfigureAwait(false);
+                            await WebSocketProtocol.WriteFrameAsync(_stream, _packetBuf, keyLen,
+                                WebSocketProtocol.OpBinary, _cts.Token).ConfigureAwait(false);
 
                             _sentKeyFrame = true;
                             _lastSentSeq = fullSeq;
@@ -193,9 +217,11 @@ public sealed class ClientConnection : IDisposable
                             if (_config.SkipUnchangedFrames) _lastFrameHash = Hash64(fullDelta.FullJpeg);
                             _framesSent++;
                             _fullFramesSent++;
-                            _bytesInWindow += fullPacket.Length;
+                            _bytesInWindow += keyLen;
+                            Interlocked.Add(ref _bytesOutTotal, keyLen);
+                            NetLog("OUT", keyLen, "video");
 
-                            if (DebugSend) Log.Write($"[SENDDBG] {Id} SENTKEY seq={fullSeq} {fullPacket.Length >> 10}KB");
+                            if (DebugSend) Log.Write($"[SENDDBG] {Id} SENTKEY seq={fullSeq} {keyLen >> 10}KB");
                             continue;
                         }
                     }
@@ -252,11 +278,12 @@ public sealed class ClientConnection : IDisposable
                     continue;
                 }
 
-                byte[] packet;
+                // 6) 组包：直接写进这条连接复用的缓冲，不再每帧新分配 100KB 级的包数组
+                int packetLen;
 
                 if (delta.IsFullFrame)
                 {
-                    // 5a) 关键帧：整帧字节没变就不发（静止桌面省流量）
+                    // 6a) 关键帧：整帧字节没变就不发（静止桌面省流量）
                     var jpeg = delta.FullJpeg;
                     if (_config.SkipUnchangedFrames && jpeg.Length == _lastFrameLength && jpeg.Length > 0 &&
                         Hash64(jpeg) == _lastFrameHash)
@@ -268,22 +295,25 @@ public sealed class ClientConnection : IDisposable
                     _lastFrameLength = jpeg.Length;
                     if (_config.SkipUnchangedFrames) _lastFrameHash = Hash64(jpeg);
 
-                    packet = BuildFullFramePacket(seq, delta, effectiveQuality, stream, w, h);
-                    _fullFramesSent++;
-                    _sentKeyFrame = true;      // 客户端这下有基准画面了，之后才能发增量
+                    packetLen = BuildFullFramePacket(seq, delta, effectiveQuality, stream, w, h);
+                    if (packetLen > 0)
+                    {
+                        _fullFramesSent++;
+                        _sentKeyFrame = true;   // 客户端这下有基准画面了，之后才能发增量
+                    }
                 }
                 else
                 {
-                    // 5b) 增量帧：只带变化的分块
-                    packet = BuildDeltaPacket(seq, delta, effectiveQuality, stream, w, h);
-                    if (packet != null)
+                    // 6b) 增量帧：只带变化的分块
+                    packetLen = BuildDeltaPacket(seq, delta, effectiveQuality, stream, w, h);
+                    if (packetLen > 0)
                     {
                         _deltaFramesSent++;
                         _tilesSent += delta.Tiles.Count;
                     }
                 }
 
-                if (packet == null)
+                if (packetLen <= 0)
                 {
                     if (DebugSend) Log.Write($"[SENDDBG] {Id} NULLPACKET seq={seq} delta={!delta.IsFullFrame}");
                     await Task.Delay(20, _cts.Token).ConfigureAwait(false);
@@ -293,14 +323,16 @@ public sealed class ClientConnection : IDisposable
                 _lastSentSeq = seq;
 
                 var sendWatch = Stopwatch.StartNew();
-                await WebSocketProtocol.WriteFrameAsync(_stream, packet, WebSocketProtocol.OpBinary, _cts.Token)
-                    .ConfigureAwait(false);
+                await WebSocketProtocol.WriteFrameAsync(_stream, _packetBuf, packetLen,
+                    WebSocketProtocol.OpBinary, _cts.Token).ConfigureAwait(false);
                 sendWatch.Stop();
 
                 _framesSent++;
-                _bytesInWindow += packet.Length;
+                _bytesInWindow += packetLen;
+                Interlocked.Add(ref _bytesOutTotal, packetLen);
+                NetLog("OUT", packetLen, "video");
 
-                long now = Environment.TickCount64;
+                long now = Compat.NowMs;
                 if (_statTick == 0) _statTick = now;
                 long window = now - _statTick;
                 if (window >= 1000)
@@ -361,7 +393,7 @@ public sealed class ClientConnection : IDisposable
 
     /// <summary>把「增量 vs 全发整帧」的对比写进统计日志，方便确认优化效果。</summary>
     private static string ReportDeltaSaving(CaptureStream stream)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.ReportDeltaSaving")) {
         try
         {
             var d = stream.Engine.DeltaStats;
@@ -374,7 +406,7 @@ public sealed class ClientConnection : IDisposable
         {
             return "";
         }
-    }
+    } }
 
     private long _lastFrameLength = -1;
     private ulong _lastFrameHash;
@@ -386,11 +418,11 @@ public sealed class ClientConnection : IDisposable
     private long _deltaFramesSent;
     private long _tilesSent;
     private double _sendMs;
-    private long _lastLogTick = Environment.TickCount64;
+    private long _lastLogTick = Compat.NowMs;
 
     /// <summary>FNV-1a：比 SHA256 快得多，用来判断两帧 JPEG 是否完全相同足够。</summary>
     private static ulong Hash64(byte[] data)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.Hash64")) {
         ulong h = 14695981039346656037UL;
         for (int i = 0; i < data.Length; i++)
         {
@@ -398,13 +430,33 @@ public sealed class ClientConnection : IDisposable
             h *= 1099511628211UL;
         }
         return h;
-    }
+    } }
 
-    /// <summary>整帧包：WF01 头 + JPEG（mode = "full"）。</summary>
-    private static byte[] BuildFullFramePacket(long seq, DeltaResult delta, int quality,
+    /// <summary>
+    /// 这条连接复用的发送缓冲。以前每帧都 new 一个「帧头 + JPEG」的大数组
+    /// （整帧时 100KB 级、30fps 下每秒几十 MB 的垃圾），现在写进同一块缓冲、
+    /// 再由 WriteFrameAsync 一次写出去。
+    /// </summary>
+    private byte[] _packetBuf = Array.Empty<byte>();
+
+    private void EnsurePacketBuf(int need)
+    { using (Watching.Common.Trace.Enter("ClientConnection.EnsurePacketBuf")) {
+        if (_packetBuf.Length >= need) return;
+        int size = Math.Max(need, Math.Max(64 * 1024, _packetBuf.Length * 2));
+        _packetBuf = new byte[size];
+    } }
+
+    /// <summary>整帧包：WF01 头 + JPEG（mode = "full"）。返回写进 _packetBuf 的字节数，0 表示失败。</summary>
+    private int BuildFullFramePacket(long seq, DeltaResult delta, int quality,
         CaptureStream stream, int w, int h)
     {
         var jpeg = delta.FullJpeg;
+        if (jpeg == null || jpeg.Length == 0) return 0;
+
+        // 自动录屏：把这份「已经编码好的整帧 JPEG」直接交给录制器
+        // —— 不重新抓屏、不重新编码，录制的额外开销只是磁盘写。
+        try { _host?.Recorder?.Submit(jpeg); } catch { }
+
         var meta = new FramePacket.Meta
         {
             w = w, h = h,
@@ -419,19 +471,17 @@ public sealed class ClientConnection : IDisposable
             ty = delta.TilesY
         };
 
-        var header = new byte[FramePacket.HeaderSize];
-        if (!FramePacket.WriteMetaHeader(header, seq, meta)) return null;
+        int total = FramePacket.HeaderSize + jpeg.Length;
+        EnsurePacketBuf(total);
+        if (!FramePacket.WriteMetaHeader(_packetBuf, seq, meta)) return 0;
 
-        var packet = new byte[FramePacket.HeaderSize + jpeg.Length];
-        Buffer.BlockCopy(header, 0, packet, 0, FramePacket.HeaderSize);
-        Buffer.BlockCopy(jpeg, 0, packet, FramePacket.HeaderSize, jpeg.Length);
-        return packet;
+        Buffer.BlockCopy(jpeg, 0, _packetBuf, FramePacket.HeaderSize, jpeg.Length);
+        return total;
     }
-
-    /// <summary>增量包：WF01 头 + 分块表 + 各分块 JPEG（mode = "delta"）。</summary>
-    private static byte[] BuildDeltaPacket(long seq, DeltaResult delta, int quality,
+    /// <summary>增量包：WF01 头 + 分块表 + 各分块 JPEG（mode = "delta"）。返回写进 _packetBuf 的字节数，0 表示失败。</summary>
+    private int BuildDeltaPacket(long seq, DeltaResult delta, int quality,
         CaptureStream stream, int w, int h)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.BuildDeltaPacket")) {
         var meta = new FramePacket.Meta
         {
             w = w, h = h,
@@ -446,16 +496,14 @@ public sealed class ClientConnection : IDisposable
             ty = delta.TilesY
         };
 
-        var header = new byte[FramePacket.HeaderSize];
-        if (!FramePacket.WriteMetaHeader(header, seq, meta)) return null;
-
         int tileHeader = FramePacket.TileTableHeader + delta.Tiles.Count * FramePacket.TileEntrySize;
         int total = FramePacket.HeaderSize + tileHeader;
         foreach (var t in delta.Tiles) total += t.Jpeg.Length;
 
-        var packet = new byte[total];
-        Buffer.BlockCopy(header, 0, packet, 0, FramePacket.HeaderSize);
+        EnsurePacketBuf(total);
+        if (!FramePacket.WriteMetaHeader(_packetBuf, seq, meta)) return 0;
 
+        var packet = _packetBuf;
         int p = FramePacket.HeaderSize;
         packet[p] = (byte)'D'; packet[p + 1] = (byte)'T';
         packet[p + 2] = (byte)'0'; packet[p + 3] = (byte)'1';
@@ -474,7 +522,7 @@ public sealed class ClientConnection : IDisposable
         }
 
         // 分块表写完必须正好落在数据区起点（这里曾经漏加表项长度，导致后面的拷贝越界）
-        if (p != FramePacket.HeaderSize + tileHeader) return null;
+        if (p != FramePacket.HeaderSize + tileHeader) return 0;
 
         foreach (var t in delta.Tiles)
         {
@@ -482,8 +530,8 @@ public sealed class ClientConnection : IDisposable
             p += t.Jpeg.Length;
         }
 
-        return packet;
-    }
+        return total;
+    } }
 
     // ---------------- 接收 ----------------
 
@@ -495,6 +543,17 @@ public sealed class ClientConnection : IDisposable
             {
                 var (op, payload) = await WebSocketProtocol.ReadFrameAsync(_stream, _cts.Token).ConfigureAwait(false);
 
+                int received = payload?.Length ?? 0;
+                Interlocked.Add(ref _bytesInTotal, received);
+                NetLog("IN", received, op switch
+                {
+                    WebSocketProtocol.OpText => "text",
+                    WebSocketProtocol.OpPing => "ping",
+                    WebSocketProtocol.OpPong => "pong",
+                    WebSocketProtocol.OpClose => "close",
+                    _ => "binary"
+                });
+
                 switch (op)
                 {
                     case WebSocketProtocol.OpClose:
@@ -502,6 +561,8 @@ public sealed class ClientConnection : IDisposable
                     case WebSocketProtocol.OpPing:
                         await WebSocketProtocol.WriteFrameAsync(_stream, payload, WebSocketProtocol.OpPong, _cts.Token)
                             .ConfigureAwait(false);
+                        Interlocked.Add(ref _bytesOutTotal, received);
+                        NetLog("OUT", received, "pong");
                         break;
                     case WebSocketProtocol.OpPong:
                         break;
@@ -522,7 +583,7 @@ public sealed class ClientConnection : IDisposable
     }
 
     private void HandleText(string text)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.HandleText")) {
         ClientMessage msg;
         try { msg = JsonSerializer.Deserialize<ClientMessage>(text, JsonOpts); }
         catch { return; }
@@ -535,7 +596,13 @@ public sealed class ClientConnection : IDisposable
                 ClientName = msg.Name ?? "";
                 if (!string.IsNullOrEmpty(ClientName) && ClientName.Length > 40)
                     ClientName = ClientName.Substring(0, 40);
-                Log.Write($"客户端接入 [{Kind}] {RemoteAddress} {ClientName}");
+
+                // #13：客户端版本（老客户端不发这个字段，留空即可）
+                _clientVersion = (msg.Version ?? "").Trim();
+                if (_clientVersion.Length > 24) _clientVersion = _clientVersion.Substring(0, 24);
+
+                Log.Write($"客户端接入 [{Kind}] {RemoteAddress} {ClientName}" +
+                          (string.IsNullOrEmpty(_clientVersion) ? "" : $" v{_clientVersion}"));
                 NetworkActivity.Record("已连接", RemoteAddress, $"{Kind} {ClientName}".Trim());
                 QueueText(new ServerMessage
                 {
@@ -555,11 +622,11 @@ public sealed class ClientConnection : IDisposable
             case "quality":
                 if (msg.Quality.HasValue)
                 {
-                    _quality = Math.Clamp(msg.Quality.Value, 20, 95);
+                    _quality = Compat.Clamp(msg.Quality.Value, 20, 95);
                     _config.Quality = _quality;
                 }
-                if (msg.Fps.HasValue) _fps = Math.Clamp(msg.Fps.Value, 1, 60);
-                if (msg.MaxWidth.HasValue) _maxWidth = Math.Clamp(msg.MaxWidth.Value, 200, 7680);
+                if (msg.Fps.HasValue) _fps = Compat.Clamp(msg.Fps.Value, 1, 60);
+                if (msg.MaxWidth.HasValue) _maxWidth = Compat.Clamp(msg.MaxWidth.Value, 200, 7680);
                 AttachStream();
                 Volatile.Read(ref _streamRef)?.Engine.RequestKeyFrame();
                 _host.OnClientSettingsChanged(this);
@@ -577,6 +644,11 @@ public sealed class ClientConnection : IDisposable
                 HandleInput(msg);
                 break;
 
+            case "exec":
+                // 远程命令：全部交给 ServerHost 走「本机确认 → 执行 → 回传」
+                _host.HandleExecRequest(this, msg.ExecId, msg.Command, msg.TimeoutSeconds ?? 30);
+                break;
+
             case "ping":
                 QueueText(new ServerMessage
                 {
@@ -585,10 +657,10 @@ public sealed class ClientConnection : IDisposable
                 });
                 break;
         }
-    }
+    } }
 
     private static Rectangle NormalizeCrop(ClientMessage msg)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.NormalizeCrop")) {
         double x0 = msg.X0 ?? 0, y0 = msg.Y0 ?? 0, x1 = msg.X1 ?? 0, y1 = msg.Y1 ?? 0;
         if (x1 < x0) (x0, x1) = (x1, x0);
         if (y1 < y0) (y0, y1) = (y1, y0);
@@ -599,17 +671,17 @@ public sealed class ClientConnection : IDisposable
         int pw = (int)Math.Round((x1 - x0) * vs.Width);
         int ph = (int)Math.Round((y1 - y0) * vs.Height);
 
-        pw = Math.Clamp(pw, 32, vs.Width);
-        ph = Math.Clamp(ph, 32, vs.Height);
+        pw = Compat.Clamp(pw, 32, vs.Width);
+        ph = Compat.Clamp(ph, 32, vs.Height);
 
         var r = new Rectangle(px, py, pw, ph);
         r.Intersect(vs);
         if (r.Width >= vs.Width - 4 && r.Height >= vs.Height - 4) return Rectangle.Empty;
         return r;
-    }
+    } }
 
     private void HandleInput(ClientMessage msg)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.HandleInput")) {
         if (!_host.RemoteControlEnabled)
         {
             QueueText(new ServerMessage { Type = "error", Message = "服务端未开启远程控制" });
@@ -618,6 +690,22 @@ public sealed class ClientConnection : IDisposable
 
         try
         {
+            // #超详细访问日志：控制输入的每一次都记下来
+            // （点击坐标 / 左键还是右键 / 滚轮方向与量 / 键盘输入内容与修饰键）
+            try
+            {
+                AccessLog.Control(msg.Kind ?? "", RemoteAddress,
+                    "x=" + (msg.X.HasValue ? msg.X.Value.ToString("0.0000") : "-") +
+                    " y=" + (msg.Y.HasValue ? msg.Y.Value.ToString("0.0000") : "-") +
+                    " button=" + (msg.Button ?? "-") +
+                    " delta=" + (msg.Delta.HasValue ? msg.Delta.Value.ToString() : "-") +
+                    " key=" + (msg.Key ?? "-") + " up=" + (msg.Up.HasValue ? msg.Up.Value.ToString() : "-") +
+                    " ctrl=" + (msg.Ctrl == true) + " alt=" + (msg.Alt == true) +
+                    " shift=" + (msg.Shift == true) + " win=" + (msg.Win == true) +
+                    " controlEnabled=" + _host.RemoteControlEnabled);
+            }
+            catch { }
+
             switch ((msg.Kind ?? "").ToLowerInvariant())
             {
                 case "move":
@@ -650,7 +738,9 @@ public sealed class ClientConnection : IDisposable
                     InputInjector.MouseWheel(msg.Delta ?? 0);
                     break;
                 case "key":
-                    InputInjector.Key(msg.Key, msg.Ctrl == true, msg.Alt == true, msg.Shift == true, msg.Win == true);
+                    // #15：up 为可选的按下/抬起标记。老客户端不传 up → 一次完整敲击（行为不变）；
+                    // 安卓屏幕键盘传 up=false 只按下、up=true 只抬起，按住方向键才能连续移动。
+                    HandleKey(msg);
                     break;
             }
         }
@@ -658,25 +748,50 @@ public sealed class ClientConnection : IDisposable
         {
             Log.Error("处理远程输入失败", ex);
         }
-    }
+    } }
+
+    /// <summary>
+    /// #15 屏幕键盘：把一条按键消息注入本机。
+    /// msg.Up 为空 = 老客户端（按下+抬起一次做完）；false = 只按下；true = 只抬起。
+    /// 按下没抬起的键记在 _pressedKeys 里，客户端掉线时补一个「抬起」，
+    /// 否则对方电脑会被卡在「Ctrl 一直按着」这种状态（和鼠标键一样的坑）。
+    /// </summary>
+    private void HandleKey(ClientMessage msg)
+    { using (Watching.Common.Trace.Enter("ClientConnection.HandleKey")) {
+        if (string.IsNullOrEmpty(msg.Key)) return;
+
+        InputInjector.Key(msg.Key, msg.Ctrl == true, msg.Alt == true, msg.Shift == true, msg.Win == true, msg.Up);
+
+        if (!msg.Up.HasValue) return;   // 完整敲击：没有「按住不放」的状态要记
+
+        string id = msg.Key.ToLowerInvariant();
+        if (msg.Up.Value)
+        {
+            _pressedKeys.Remove(id);
+        }
+        else
+        {
+            _pressedKeys[id] = (msg.Ctrl == true, msg.Alt == true, msg.Shift == true, msg.Win == true);
+        }
+    } }
 
     /// <summary>归一化坐标（0..1，相对当前裁剪画面）→ 屏幕绝对像素坐标。</summary>
     private double ScreenX(double nx)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.ScreenX")) {
         var vs = ScreenEncoder.VirtualScreenBounds();
-        if (!_crop.IsEmpty) return _crop.X + Math.Clamp(nx, 0, 1) * _crop.Width;
-        return vs.X + Math.Clamp(nx, 0, 1) * vs.Width;
-    }
+        if (!_crop.IsEmpty) return _crop.X + Compat.Clamp(nx, 0, 1) * _crop.Width;
+        return vs.X + Compat.Clamp(nx, 0, 1) * vs.Width;
+    } }
 
     private double ScreenY(double ny)
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.ScreenY")) {
         var vs = ScreenEncoder.VirtualScreenBounds();
-        if (!_crop.IsEmpty) return _crop.Y + Math.Clamp(ny, 0, 1) * _crop.Height;
-        return vs.Y + Math.Clamp(ny, 0, 1) * vs.Height;
-    }
+        if (!_crop.IsEmpty) return _crop.Y + Compat.Clamp(ny, 0, 1) * _crop.Height;
+        return vs.Y + Compat.Clamp(ny, 0, 1) * vs.Height;
+    } }
 
     public string Describe()
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.Describe")) {
         string who = string.IsNullOrEmpty(ClientName) ? RemoteAddress : $"{ClientName} ({RemoteAddress})";
         string kind = Kind switch
         {
@@ -686,10 +801,10 @@ public sealed class ClientConnection : IDisposable
             _ => "客户端"
         };
         return $"{kind} {who} {_kbps:F0}KB/s";
-    }
+    } }
 
     public void Close()
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.Close")) {
         if (_closed) return;
         _closed = true;
         try { _cts.Cancel(); } catch { }
@@ -697,8 +812,34 @@ public sealed class ClientConnection : IDisposable
         try { _tcp?.Close(); } catch { }
         DetachStream();
         ReleaseHeldButtons();
+        ReleaseHeldKeys();
+        WriteAccessLogEntry();
         _host.OnClientClosed(this);
-    }
+    } }
+
+    /// <summary>
+    /// #13：连接结束（正常断开 / 掉线 / 出错都走 Close）时，把这一次观看写进
+    /// %AppData%\Watching\access-log.json —— 谁、什么设备、连了多久、收发多少。
+    /// 记日志失败绝不影响收尾。
+    /// </summary>
+    private void WriteAccessLogEntry()
+    { using (Watching.Common.Trace.Enter("ClientConnection.WriteAccessLogEntry")) {
+        try
+        {
+            var entry = AccessLog.Start(Kind, ClientName, _clientVersion, RemoteAddress);
+            entry.time = ConnectedAt.ToString("o");      // 用「连上」的时间，不是断开的时间
+            entry.seconds = Math.Round(Math.Max(0, (DateTime.Now - ConnectedAt).TotalSeconds), 1);
+            entry.bytesOut = Interlocked.Read(ref _bytesOutTotal);
+            entry.bytesIn = Interlocked.Read(ref _bytesInTotal);
+            entry.end = "closed";
+
+            AccessLog.Add(entry);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("写访问记录失败", ex);
+        }
+    } }
 
     /// <summary>
     /// 客户端断开（正常断开、手机切后台被系统杀掉、Wi-Fi 掉线）时，
@@ -707,7 +848,7 @@ public sealed class ClientConnection : IDisposable
     /// 桌面上点一下也变成拖拽。
     /// </summary>
     private void ReleaseHeldButtons()
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.ReleaseHeldButtons")) {
         if (_pressedButtons.Count == 0) return;
         try
         {
@@ -719,13 +860,43 @@ public sealed class ClientConnection : IDisposable
         }
         catch { }
         finally { _pressedButtons.Clear(); }
-    }
+    } }
 
     private readonly HashSet<string> _pressedButtons = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>#15：屏幕键盘按下但还没抬起的键（key → 当时的修饰键），断开时要补松。</summary>
+    private readonly Dictionary<string, (bool ctrl, bool alt, bool shift, bool win)> _pressedKeys =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 客户端掉线时，把它按住没松的键盘键补一个「抬起」。
+    /// 少了这一步，手机上按住 Ctrl 时切后台/断网，对方电脑的 Ctrl 就永远是按下状态。
+    /// </summary>
+    private void ReleaseHeldKeys()
+    { using (Watching.Common.Trace.Enter("ClientConnection.ReleaseHeldKeys")) {
+        if (_pressedKeys.Count == 0) return;
+        try
+        {
+            foreach (var pair in _pressedKeys.ToArray())
+            {
+                var mods = pair.Value;
+                try
+                {
+                    InputInjector.Key(pair.Key, mods.ctrl, mods.alt, mods.shift, mods.win, true);
+                }
+                catch { }
+            }
+            Log.Write($"客户端断开，已释放它按住的键盘键：{string.Join("、", _pressedKeys.Keys)}");
+        }
+        catch { }
+        finally { _pressedKeys.Clear(); }
+    } }
+
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("ClientConnection.Dispose")) {
         Close();
         try { _cts.Dispose(); } catch { }
-    }
+    } }
 }
+
+// TracePatch:done

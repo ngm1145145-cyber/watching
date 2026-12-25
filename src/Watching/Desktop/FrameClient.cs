@@ -25,6 +25,21 @@ public sealed class FrameEventArgs : EventArgs
     public int ByteLength { get; init; }
     /// <summary>本帧是否是增量帧（只含变化分块）。</summary>
     public bool IsDelta { get; init; }
+
+    /// <summary>
+    /// #25 本地录屏：完整整帧 JPEG 所在的原始缓冲（**不拷贝**，就是本帧收到的那份数据）。
+    /// 整帧 JPEG = <c>JpegData[JpegOffset .. JpegOffset+JpegLength)</c>；增量帧这里是 null。
+    ///
+    /// 可以直接拿在手里延迟写盘：每帧的包数据都是一次性新数组（见 ReceiveLoopAsync 里的 ToArray），
+    /// 解析完不会有人再改写它。
+    /// </summary>
+    public byte[] JpegData { get; init; }
+
+    /// <summary>整帧 JPEG 在 <see cref="JpegData"/> 里的起始偏移（增量帧为 0）。</summary>
+    public int JpegOffset { get; init; }
+
+    /// <summary>整帧 JPEG 的字节数（增量帧为 0）。</summary>
+    public int JpegLength { get; init; }
 }
 
 public sealed class ClientStats
@@ -51,6 +66,7 @@ public sealed class FrameClient : IDisposable
 {
     private readonly Dispatcher _dispatcher;
     private ClientWebSocket _ws;
+    private bool _httpsDisabled;   // wss 失败过一次就不再重试，直接走明文 HTTP
     private CancellationTokenSource _cts;
     private Task _task;
 
@@ -73,6 +89,21 @@ public sealed class FrameClient : IDisposable
     public string DisplayName { get; set; } = Environment.MachineName;
     public string Kind { get; set; } = "pc";
 
+    /// <summary>
+    /// 当前连接的服务端地址（#16：HUD 上的「任务 / 窗口」要用它另开 HTTP 客户端）。
+    /// 没连上时是空字符串 / 0。
+    /// </summary>
+    public string Host => _host ?? "";
+
+    /// <summary>当前连接的服务端端口。</summary>
+    public int Port => _port;
+
+    /// <summary>
+    /// 当前连接用的访问密码（给 /api/* 的 Basic 鉴权用）。
+    /// **绝对不要写进日志**（Debug 日志也不行），只在内存里传给新的 HttpClient。
+    /// </summary>
+    public string Password => _password ?? "";
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -86,10 +117,23 @@ public sealed class FrameClient : IDisposable
     public ClientState State { get; private set; } = ClientState.Idle;
     public ClientStats Stats { get; } = new();
 
+    /// <summary>对端（写 Debug 网络日志用）。</summary>
+    private string Peer => string.IsNullOrEmpty(_host) ? "?" : _host + ":" + _port;
+
+    /// <summary>
+    /// #20 网络收发日志。Debug 模式没开时第一行就 return，
+    /// 连字符串都不拼（这条路径每帧都会走）。
+    /// </summary>
+    private void NetLog(string direction, int bytes, string detail)
+    { using (Watching.Common.Trace.Enter("FrameClient.NetLog")) {
+        if (!DebugMode.Enabled) return;
+        DebugMode.Net(direction, Peer, bytes, detail);
+    } }
+
     public FrameClient(Dispatcher dispatcher) => _dispatcher = dispatcher;
 
     public void Connect(string host, int port, string password)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.Connect")) {
         Close();
         _host = host;
         _port = port;
@@ -97,10 +141,10 @@ public sealed class FrameClient : IDisposable
         Common.Log.Write($"客户端开始连接 ws://{host}:{port}/ws（密码={(string.IsNullOrEmpty(password) ? "无" : "有")}）");
         _cts = new CancellationTokenSource();
         _task = Task.Run(() => RunAsync(_cts.Token));
-    }
+    } }
 
     public void Close()
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.Close")) {
         try { _pumpCts?.Cancel(); } catch { }
         try { _cts?.Cancel(); } catch { }
 
@@ -124,19 +168,19 @@ public sealed class FrameClient : IDisposable
         }
         catch { }
         SetState(ClientState.Closed);
-    }
+    } }
 
     private void SetState(ClientState state)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.SetState")) {
         State = state;
         _dispatcher.BeginInvoke(new Action(() => StateChanged?.Invoke(this, state)));
-    }
+    } }
 
     public void SetQuality(int quality, int fps, int maxWidth)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.SetQuality")) {
         Stats.Quality = quality;
         Send(new ClientMessage { Type = "quality", Quality = quality, Fps = fps, MaxWidth = maxWidth });
-    }
+    } }
 
     // ---------------- 输入/控制消息发送 ----------------
     //
@@ -154,7 +198,7 @@ public sealed class FrameClient : IDisposable
     private CancellationTokenSource _pumpCts;
 
     public void Send(ClientMessage msg)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.Send")) {
         try
         {
             if (_ws == null || _ws.State != WebSocketState.Open) return;
@@ -172,10 +216,10 @@ public sealed class FrameClient : IDisposable
             _outQueue.Enqueue(bytes);
         }
         catch { }
-    }
+    } }
 
     private void StartInputPump(CancellationToken ct)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.StartInputPump")) {
         try { _pumpCts?.Cancel(); } catch { }
         _pumpCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var token = _pumpCts.Token;
@@ -209,10 +253,16 @@ public sealed class FrameClient : IDisposable
                     }
 
                     foreach (var b in batch)
-                        await ws.SendAsync(b, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                    {
+                        await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                        NetLog("OUT", b.Length, "text");
+                    }
 
                     if (move != null)
-                        await ws.SendAsync(move, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                    {
+                        await ws.SendAsync(new ArraySegment<byte>(move), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                        NetLog("OUT", move.Length, "text");
+                    }
 
                     // 有活干就几乎不等待；空闲时降到 100Hz 轮询，避免空转
                     if (batch.Count == 0 && move == null)
@@ -228,10 +278,10 @@ public sealed class FrameClient : IDisposable
                 }
             }
         }, token);
-    }
+    } }
 
     private async Task RunAsync(CancellationToken ct)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.RunAsync")) {
         int attempt = 0;
 
         while (!ct.IsCancellationRequested)
@@ -240,18 +290,58 @@ public sealed class FrameClient : IDisposable
 
             try
             {
-                _ws = new ClientWebSocket();
-                _ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                // #HTTPS：优先走服务端的 HTTPS 端口（Port+1）的 wss://，
+                // 失败（老服务端 / 证书不可用 / 端口没开）就自动降级回明文 ws://。
+                // 安卓端不启用 HTTPS，保持 ws。
+                bool httpsOk = false;
+                if (!_httpsDisabled)
+                {
+                    try
+                    {
+                        _ws = new ClientWebSocket();
+                        _ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+#if WIN7
+                        // net48 的 ClientWebSocketOptions 没有这个属性，走全局 ServicePointManager
+                        System.Net.ServicePointManager.ServerCertificateValidationCallback =
+                            (_, __, ___, ____) => true;
+#else
+                        _ws.Options.RemoteCertificateValidationCallback = (_, __, ___, ____) => true;  // 自签 CA
+#endif
+                        var secureUri = new Uri($"wss://{_host}:{_port + 1}/ws");
+                        if (!string.IsNullOrEmpty(_password))
+                            _ws.Options.SetRequestHeader("Authorization",
+                                "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("watching:" + _password)));
+                        using (var st = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                        {
+                            st.CancelAfter(TimeSpan.FromSeconds(4));
+                            await _ws.ConnectAsync(secureUri, st.Token).ConfigureAwait(false);
+                        }
+                        httpsOk = true;
+                    }
+                    catch
+                    {
+                        try { _ws?.Dispose(); } catch { }
+                        _ws = null;
+                        _httpsDisabled = true;      // 记一次，避免每次重连都白等 4 秒
+                        Common.Log.Write("HTTPS 连接不可用，已自动降级为 HTTP");
+                    }
+                }
 
-                var scheme = _ws.Options.RemoteCertificateValidationCallback != null ? "ws" : "ws";
-                var uri = new Uri($"{scheme}://{_host}:{_port}/ws");
-                if (!string.IsNullOrEmpty(_password))
+                if (!httpsOk)
+                {
+                    _ws = new ClientWebSocket();
+                    _ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                }
+
+                var scheme = httpsOk ? "wss" : "ws";
+                var uri = new Uri($"{scheme}://{_host}:{(httpsOk ? _port + 1 : _port)}/ws");
+                if (!httpsOk && !string.IsNullOrEmpty(_password))
                     _ws.Options.SetRequestHeader("Authorization",
                         "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("watching:" + _password)));
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(6));
-                await _ws.ConnectAsync(uri, timeout.Token).ConfigureAwait(false);
+                if (!httpsOk) await _ws.ConnectAsync(uri, timeout.Token).ConfigureAwait(false);
 
                 attempt = 0;
                 SetState(ClientState.Connected);
@@ -268,7 +358,7 @@ public sealed class FrameClient : IDisposable
                     Version = "1.0.3"
                 });
 
-                _lastStatTick = Environment.TickCount64;
+                _lastStatTick = Compat.NowMs;
                 await ReceiveLoopAsync(ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -293,7 +383,7 @@ public sealed class FrameClient : IDisposable
         }
 
         SetState(ClientState.Closed);
-    }
+    } }
 
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
@@ -313,6 +403,7 @@ public sealed class FrameClient : IDisposable
             } while (!result.EndOfMessage);
 
             var data = ms.ToArray();
+            NetLog("IN", data.Length, result.MessageType == WebSocketMessageType.Text ? "text" : "video");
 
             if (result.MessageType == WebSocketMessageType.Text)
             {
@@ -331,7 +422,7 @@ public sealed class FrameClient : IDisposable
     }
 
     private void HandleText(byte[] data)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.HandleText")) {
         ServerMessage msg;
         try { msg = JsonSerializer.Deserialize<ServerMessage>(Encoding.UTF8.GetString(data), JsonOpts); }
         catch { return; }
@@ -349,7 +440,7 @@ public sealed class FrameClient : IDisposable
         }
 
         _dispatcher.BeginInvoke(new Action(() => MessageReceived?.Invoke(this, msg)));
-    }
+    } }
 
     private void HandleFrame(byte[] data)
     {
@@ -374,7 +465,7 @@ public sealed class FrameClient : IDisposable
             _lastSeq = seq;
             if (parsed.IsDelta) _deltaFrames++; else _fullFrames++;
 
-            long now = Environment.TickCount64;
+            long now = Compat.NowMs;
             if (now - _lastStatTick >= 1000)
             {
                 double seconds = Math.Max(1, now - _lastStatTick) / 1000.0;
@@ -431,19 +522,25 @@ public sealed class FrameClient : IDisposable
 
     /// <summary>在 UI 线程上把分块合成为完整画面并抛给界面。</summary>
     private void ApplyAndRaise(FramePacket.Parsed parsed)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.ApplyAndRaise")) {
         try
         {
             var image = Apply(parsed);
             if (image == null) return;
 
+            bool delta = parsed.IsDelta;
             var args = new FrameEventArgs
             {
                 Image = image,
                 Meta = parsed.Meta,
                 Sequence = parsed.Sequence,
                 ByteLength = _lastPacketLength,
-                IsDelta = parsed.IsDelta
+                IsDelta = delta,
+                // #25 本地录屏：只有整帧才有「可以独立播放的完整 JPEG」。
+                // 增量帧里装的是变化分块的小 JPEG 碎片，写进 .mjpg 会把文件搞坏，所以不往外给。
+                JpegData = delta ? null : parsed.PacketData,
+                JpegOffset = delta ? 0 : parsed.FullJpegOffset,
+                JpegLength = delta ? 0 : parsed.FullJpegLength
             };
 
             FrameReceived?.Invoke(this, args);
@@ -452,7 +549,7 @@ public sealed class FrameClient : IDisposable
         {
             // 忽略合成失败（下一帧是整帧时会自动恢复）
         }
-    }
+    } }
 
     private System.Windows.Media.Imaging.WriteableBitmap _composite;
     private byte[] _lastPacketData;
@@ -463,7 +560,7 @@ public sealed class FrameClient : IDisposable
     /// 整帧 → 直接作为新基准；增量帧 → 把变化分块贴到基准对应位置。
     /// </summary>
     private System.Windows.Media.Imaging.BitmapSource Apply(FramePacket.Parsed parsed)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.Apply")) {
         // 把整包数据留着给解码用（分块 JPEG 是包内的切片）
         _lastPacketData = parsed.PacketData;
         _lastPacketLength = parsed.PacketData?.Length ?? 0;
@@ -473,8 +570,12 @@ public sealed class FrameClient : IDisposable
             var bmp = DecodeClip(parsed.FullJpegOffset, parsed.FullJpegLength);
             if (bmp == null) return null;
 
+            // 这张图是「增量帧往上贴分块」的工作台，**绝对不能 Freeze**：
+            // 对冻结的 WriteableBitmap 调 WritePixels 会抛
+            // 「must have IsFrozen set to false to modify」，异常被下面按块 catch 吞掉，
+            // 结果就是增量帧一块也贴不上去 —— 画面只在整帧（关键帧）那一刻跳一下。
+            // （#25 定位：本地录屏「只有关键帧」的根因之一就在这。）
             var wb = new WriteableBitmap(bmp);
-            wb.Freeze();
             _composite = wb;
             return wb;
         }
@@ -502,17 +603,17 @@ public sealed class FrameClient : IDisposable
         }
 
         return baseBmp;
-    }
+    } }
 
     private BitmapSource DecodeClip(int offset, int length)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.DecodeClip")) {
         var data = _lastPacketData;
         if (data == null || length <= 0 || offset + length > data.Length) return null;
         return Decode(data, offset, length);
-    }
+    } }
 
     private static BitmapImage Decode(byte[] buffer, int offset, int count)
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.Decode")) {
         try
         {
             using var ms = new MemoryStream(buffer, offset, count, writable: false);
@@ -529,12 +630,14 @@ public sealed class FrameClient : IDisposable
         {
             return null;
         }
-    }
+    } }
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("FrameClient.Dispose")) {
         Close();
         try { _cts?.Dispose(); } catch { }
         try { _ws?.Dispose(); } catch { }
-    }
+    } }
 }
+
+// TracePatch:done

@@ -42,7 +42,7 @@ public sealed class CaptureStream : IDisposable
 
     /// <summary>占用这条流。已经被回收时返回 false（调用方重新建一条）。</summary>
     public bool TryAcquire()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.TryAcquire")) {
         if (_disposed) return false;
         Interlocked.Increment(ref _refs);
         if (_disposed)
@@ -61,30 +61,30 @@ public sealed class CaptureStream : IDisposable
             Interlocked.Decrement(ref _refs);
             return false;
         }
-    }
+    } }
 
     public void Release()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.Release")) {
         if (Interlocked.Decrement(ref _refs) <= 0) Interlocked.Exchange(ref _refs, 0);
         if (!_disposed) _engine.Unsubscribe();
-    }
+    } }
 
     /// <summary>同一个客户端改变画质时更新这条流（键已包含这些参数，所以通常只有最后一个客户端会改）。</summary>
     public void Update(int quality, int fps, int maxWidth)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.Update")) {
         Quality = quality;
         Fps = fps;
         MaxWidth = maxWidth;
         _engine.SetQuality(quality);
         _engine.SetFps(fps);
         _engine.SetMaxWidth(maxWidth);
-    }
+    } }
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.Dispose")) {
         _disposed = true;
         try { _engine.Dispose(); } catch { }
-    }
+    } }
 }
 
 /// <summary>按需创建 / 回收抓屏流。没客户端时所有流都会被销毁，服务端进入完全空闲状态。</summary>
@@ -99,14 +99,14 @@ public sealed class CaptureHub : IDisposable
     }
 
     public static string MakeKey(int quality, int fps, int maxWidth, Rectangle crop)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.MakeKey")) {
         if (crop.IsEmpty || crop.Width <= 0 || crop.Height <= 0)
             return $"{quality}|{fps}|{maxWidth}|full";
         return $"{quality}|{fps}|{maxWidth}|{crop.X},{crop.Y},{crop.Width},{crop.Height}";
-    }
+    } }
 
     public CaptureStream Acquire(int quality, int fps, int maxWidth, Rectangle crop)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.Acquire")) {
         var key = MakeKey(quality, fps, maxWidth, crop);
 
         // 最多试几次：回收线程可能刚好把这条流收掉，或者 GetOrAdd 的工厂被并发跑了两次
@@ -139,7 +139,7 @@ public sealed class CaptureHub : IDisposable
             if (stream.TryAcquire()) return stream;
 
             // 这条流已经被回收了：从字典里摘掉再重来
-            try { _streams.TryRemove(new KeyValuePair<string, CaptureStream>(key, stream)); } catch { }
+            try { ((ICollection<KeyValuePair<string, CaptureStream>>)_streams).Remove(new KeyValuePair<string, CaptureStream>(key, stream)); } catch { }
             if (created) { try { stream.Dispose(); } catch { } }
         }
 
@@ -148,26 +148,35 @@ public sealed class CaptureHub : IDisposable
         _streams[key] = fresh;
         fresh.TryAcquire();
         return fresh;
-    }
+    } }
 
     /// <summary>新建抓屏流时是否绘制光标（由设置决定）。</summary>
     public bool DrawCursor { get; set; } = true;
 
     public void Release(CaptureStream stream)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.Release")) {
         if (stream == null) return;
         stream.Release();
+    } }
+
+    /// <summary>让所有抓屏流下一帧都产出整帧（切换增量开关、改画质后用）。</summary>
+    public void RequestAllKeyFrames()
+    {
+        foreach (var s in _streams.Values)
+        {
+            try { s.Engine.RequestKeyFrame(); } catch { }
+        }
     }
 
     /// <summary>把「是否绘制光标」应用到所有正在运行的抓屏流。</summary>
     public void ApplyDrawCursor(bool enabled)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.ApplyDrawCursor")) {
         DrawCursor = enabled;
         foreach (var s in _streams.Values)
         {
             try { s.Engine.SetDrawCursor(enabled); } catch { }
         }
-    }
+    } }
 
     public bool IsEmpty => _streams.IsEmpty;
     public int StreamCount => _streams.Count;
@@ -175,7 +184,7 @@ public sealed class CaptureHub : IDisposable
     public IEnumerable<CaptureStream> Streams => _streams.Values;
 
     private void Reap()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.Reap")) {
         foreach (var kv in _streams)
         {
             if (kv.Value.IsIdle && kv.Value.Clients == 0)
@@ -187,12 +196,14 @@ public sealed class CaptureHub : IDisposable
                 }
             }
         }
-    }
+    } }
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureStream.Dispose")) {
         try { _reaper.Dispose(); } catch { }
         foreach (var s in _streams.Values) s.Dispose();
         _streams.Clear();
-    }
+    } }
 }
+
+// TracePatch:done

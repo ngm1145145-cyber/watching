@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Win7 版服务端（.NET Framework 4.8，托盘 + 抓屏推流）。
+    入口 Program.cs 直接链接现代版的那一份，两边行为保持一致。
+    publish: dotnet publish src\Watching.Win7\Watching.Win7.Server\Watching.Win7.Server.csproj -c Release -o out
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WatchingServerWin7</AssemblyName>
+    <RootNamespace>Watching.ServerApp</RootNamespace>
+    <ApplicationManifest>..\..\Watching\app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Version>1.0.24</Version>
+    <Product>Watching 服务端（Win7 版）</Product>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <AppConfig>app.config</AppConfig>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Watching.Server\Program.cs" Link="Program.cs" />
+    <ProjectReference Include="..\Watching.Win7.Core\Watching.Win7.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="app.config" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- #35 捐赠作者：图片还是现代版那一份（src\Watching\Server\Assets\donations），链接进来内嵌到
+         Win7 版 exe 里；LogicalName 和现代版工程完全一致，DonationAssets 按后缀匹配读取。 -->
+    <EmbeddedResource Include="..\..\Watching\Server\Assets\donations\*.png"
+                      Link="Assets\donations\%(Filename)%(Extension)">
+      <LogicalName>Watching.Assets.donations.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\..\Watching\Server\Assets\certs')">
+    <!-- #34 代码签名证书的公钥部分：构建脚本（build-win7.ps1）在 publish 之前把它复制到
+         ..\..\Watching\Server\Assets\certs\，这里嵌进 exe；不存在时不嵌入、构建不报错。 -->
+    <EmbeddedResource Include="..\..\Watching\Server\Assets\certs\*.cer">
+      <Link>Assets\certs\%(Filename)%(Extension)</Link>
+      <LogicalName>Watching.Assets.certs.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

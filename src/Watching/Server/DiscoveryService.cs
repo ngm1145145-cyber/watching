@@ -68,7 +68,7 @@ public sealed class DiscoveryService : IDisposable
     }
 
     public void Start()
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.Start")) {
         if (_running) return;
 
         try
@@ -91,7 +91,7 @@ public sealed class DiscoveryService : IDisposable
             Log.Error("发现服务启动失败（不影响主服务）", ex);
             _running = false;
         }
-    }
+    } }
 
     private async Task ListenLoopAsync(CancellationToken ct)
     {
@@ -99,7 +99,12 @@ public sealed class DiscoveryService : IDisposable
         {
             try
             {
+                // net48 的 UdpClient 没有 ReceiveAsync(CancellationToken)：靠 socket 关闭/超时退出循环
+#if WIN7
+                var result = await _listener.ReceiveAsync().ConfigureAwait(false);
+#else
                 var result = await _listener.ReceiveAsync(ct).ConfigureAwait(false);
+#endif
                 var text = Encoding.UTF8.GetString(result.Buffer);
 
                 // 只回应客户端的探测文本。以前连公告里的 magic 也当探测，
@@ -149,7 +154,7 @@ public sealed class DiscoveryService : IDisposable
     /// 从指定本机地址回包；地址解析不出来时退回主监听 socket。
     /// </summary>
     private async Task SendReplyAsync(string localIp, byte[] bytes, IPEndPoint target)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.SendReplyAsync")) {
         IPAddress local = null;
         if (!string.IsNullOrEmpty(localIp)) IPAddress.TryParse(localIp, out local);
 
@@ -171,11 +176,11 @@ public sealed class DiscoveryService : IDisposable
         }
 
         await _listener.SendAsync(bytes, bytes.Length, target).ConfigureAwait(false);
-    }
+    } }
 
     /// <summary>即使本机有多个网卡，也要告诉客户端「用哪个 IP 能连到我」。</summary>
     private IPAddress PickLocalAddress(IPAddress remote)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.PickLocalAddress")) {
         try
         {
             using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -185,10 +190,10 @@ public sealed class DiscoveryService : IDisposable
         }
         catch { }
         return null;
-    }
+    } }
 
     private DiscoveryMessage BuildReply(IPAddress remote)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.BuildReply")) {
         IPAddress local = null;
         try { local = PickLocalAddress(remote); }
         catch { }
@@ -200,7 +205,7 @@ public sealed class DiscoveryService : IDisposable
         }
 
         return BuildReplyFor(local);
-    }
+    } }
 
     /// <summary>
     /// 定时向局域网广播公告，客户端可以只监听不探测。
@@ -247,7 +252,7 @@ public sealed class DiscoveryService : IDisposable
 
     /// <summary>从指定网卡的 IP 发出公告：255.255.255.255 + 该网段的广播地址各一份。</summary>
     private async Task AnnounceFromAsync(IPAddress localIp, IPAddress subnetBroadcast)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.AnnounceFromAsync")) {
         using var socket = new UdpClient(new IPEndPoint(localIp, 0));
         socket.EnableBroadcast = true;
 
@@ -268,7 +273,7 @@ public sealed class DiscoveryService : IDisposable
                 // 有些网卡不允许广播，跳过
             }
         }
-    }
+    } }
 
     private sealed class NicInfo
     {
@@ -278,7 +283,7 @@ public sealed class DiscoveryService : IDisposable
 
     /// <summary>本机所有可用的 IPv4 网卡地址 + 对应网段广播地址。</summary>
     private static List<NicInfo> LocalAddresses()
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.LocalAddresses")) {
         var list = new List<NicInfo>();
         try
         {
@@ -327,19 +332,19 @@ public sealed class DiscoveryService : IDisposable
         }
         catch { }
         return list;
-    }
+    } }
 
     private static bool LooksLikeVirtualNic(string text)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.LooksLikeVirtualNic")) {
         var t = text.ToLowerInvariant();
         return t.Contains("virtualbox") || t.Contains("vmware") || t.Contains("hyper-v") ||
                t.Contains("vethernet") || t.Contains("virtual") || t.Contains("tap-") ||
                t.Contains("tun") || t.Contains("wsl");
-    }
+    } }
 
     /// <summary>用指定的本机地址构造公告/应答（host 必须是对方真能连上的那个）。</summary>
     private DiscoveryMessage BuildReplyFor(IPAddress localIp)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.BuildReplyFor")) {
         return new DiscoveryMessage
         {
             Type = "reply",
@@ -350,31 +355,33 @@ public sealed class DiscoveryService : IDisposable
             PasswordRequired = SafeBool(() => _passwordRequired()) ? 1 : 0,
             OS = Environment.OSVersion.VersionString
         };
-    }
+    } }
 
     private static string Safe(Func<string> f)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.Safe")) {
         try { return f(); } catch { return null; }
-    }
+    } }
 
     private static bool SafeBool(Func<bool> f)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.SafeBool")) {
         try { return f(); } catch { return false; }
-    }
+    } }
 
     private static int SafeInt(Func<int> f)
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.SafeInt")) {
         try { return f(); } catch { return 0; }
-    }
+    } }
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("DiscoveryService.Dispose")) {
         _running = false;
         try { _cts?.Cancel(); } catch { }
         try { _listener?.Dispose(); } catch { }
         try { _listenTask?.Wait(500); } catch { }
         try { _announceTask?.Wait(500); } catch { }
         try { _cts?.Dispose(); } catch { }
-    }
+    } }
 }
 
+
+// TracePatch:done

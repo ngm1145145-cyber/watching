@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Win7 版共享库（.NET Framework 4.8）。
+    源码还是同一份：..\Watching\Common|Server|Desktop，只是把 DefineConstants 设为 WIN7，
+    让 net48 里没有的 API 走 Compat.cs / Json.cs 的替代实现。
+    这个工程只用于 Win7 支持，不参与现代版的编译。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Watching.Win7.Core</AssemblyName>
+    <RootNamespace>Watching</RootNamespace>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <DefineConstants>$(DefineConstants);WIN7</DefineConstants>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Version>1.0.24</Version>
+    <Product>Watching 远程屏幕查看（Win7 版）</Product>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 本工程自己的文件（关掉默认项后必须显式列出） -->
+    <Compile Include="GlobalUsings.cs" />
+    <Compile Include="Compat\**\*.cs" />
+    <Compile Include="..\..\Watching.Core\AppHost.cs" Link="AppHost.cs" />
+
+    <!-- 共享源码：和现代版 Watching.Core 完全同一批文件 -->
+    <Compile Include="..\..\Watching\Common\**\*.cs" LinkBase="Common" />
+    <Compile Include="..\..\Watching\Server\**\*.cs" LinkBase="Server" />
+    <Compile Include="..\..\Watching\Desktop\**\*.cs" LinkBase="Desktop" />
+
+    <Page Include="..\..\Watching\Server\**\*.xaml" Exclude="..\..\Watching\Server\App.xaml" LinkBase="Server" />
+    <Page Include="..\..\Watching\Desktop\**\*.xaml" LinkBase="Desktop" />
+
+    <!-- 共享配色/控件样式 -->
+    <Page Include="..\..\Watching.Core\Themes\Styles.xaml" Link="Themes\Styles.xaml" />
+
+    <!-- 内嵌网页：逻辑名带上本程序集名（ResourceHelper 会按后缀兜底匹配） -->
+    <EmbeddedResource Include="..\..\Watching\web\**\*">
+      <Link>web\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <LogicalName>$(AssemblyName).web.%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+
+    <!-- #35 捐赠作者（客户端半边）：和现代版 Watching.Core 完全同一份图
+         （..\..\Watching\Desktop\Assets\donations），逻辑名也一致。
+         以前内嵌在 WatchingClientWin7.exe 里，现在挪进共享库：读图的 DonateAssets.cs 就在本程序集。 -->
+    <EmbeddedResource Include="..\..\Watching\Desktop\Assets\donations\*.png">
+      <Link>Assets\donations\%(Filename)%(Extension)</Link>
+      <LogicalName>Watching.Client.Assets.donations.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- net48 没有 Span/BinaryPrimitives，协议编解码要它 -->
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+</Project>

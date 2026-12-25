@@ -35,21 +35,21 @@ public sealed class SingleInstance : IDisposable
     }
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("SingleInstance.Dispose")) {
         try
         {
             if (IsPrimary) _mutex?.ReleaseMutex();
             _mutex?.Dispose();
         }
         catch { }
-    }
+    } }
 }
 
 /// <summary>轻量命名管道，用于把“连接到某地址”的请求转交给已运行的客户端实例。</summary>
 public static class NamedPipeHelper
 {
     public static bool TrySend(string message)
-    {
+    { using (Watching.Common.Trace.Enter("SingleInstance.TrySend")) {
         try
         {
             using var client = new System.IO.Pipes.NamedPipeClientStream(".", "WatchingClientPipe", PipeDirection.Out);
@@ -62,10 +62,10 @@ public static class NamedPipeHelper
         {
             return false;
         }
-    }
+    } }
 
     public static void Serve(string name, Action<string> onMessage)
-    {
+    { using (Watching.Common.Trace.Enter("SingleInstance.Serve")) {
         var t = new Thread(() =>
         {
             while (true)
@@ -88,5 +88,7 @@ public static class NamedPipeHelper
         })
         { IsBackground = true, Name = "watching-pipe-server" };
         t.Start();
-    }
+    } }
 }
+
+// TracePatch:done

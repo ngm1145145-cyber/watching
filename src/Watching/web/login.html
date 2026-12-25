@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watching · 访问密码</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #0B0E13; color: #E6EAF2;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .card {
+    width: 360px; max-width: calc(100vw - 32px);
+    background: #0E1116; border: 1px solid #232A36;
+    border-radius: 10px; padding: 26px 24px;
+  }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  .sub { color: #98A2B3; font-size: 12px; margin: 0 0 20px; line-height: 1.6; }
+  label { display: block; font-size: 12px; color: #98A2B3; margin-bottom: 6px; }
+  input[type=password] {
+    width: 100%; height: 38px; padding: 0 12px;
+    background: #0B0E13; color: #E6EAF2;
+    border: 1px solid #232A36; border-radius: 6px;
+    outline: none; font-size: 14px;
+  }
+  input[type=password]:focus { border-color: #3B82F6; }
+  button {
+    width: 100%; height: 38px; margin-top: 14px;
+    background: #3B82F6; color: #fff; border: 0;
+    border-radius: 6px; font-size: 14px; cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .msg { min-height: 18px; margin-top: 12px; font-size: 12px; color: #EF4444; line-height: 1.5; }
+  .foot { margin-top: 18px; font-size: 11px; color: #616B7A; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Watching</h1>
+  <p class="sub">这台服务端设置了访问密码。密码只在服务端校验，前端不保存、不计算任何哈希。</p>
+  <label for="pwd">访问密码</label>
+  <input id="pwd" type="password" autocomplete="current-password" autofocus>
+  <button id="go">进入</button>
+  <div class="msg" id="msg"></div>
+  <div class="foot">连续输错会按来源地址逐步延长冷却时间，防止暴力破解。</div>
+</div>
+<script>
+(function () {
+  var pwd = document.getElementById('pwd');
+  var go = document.getElementById('go');
+  var msg = document.getElementById('msg');
+  var busy = false;
+
+  function nextPath() {
+    var m = /[?&]next=([^&]*)/.exec(location.search);
+    var p = m ? decodeURIComponent(m[1]) : '/';
+    return (p && p.charAt(0) === '/' && p.indexOf('//') !== 0) ? p : '/';
+  }
+
+  function lock(seconds) {
+    go.disabled = true;
+    var left = seconds;
+    function tick() {
+      if (left <= 0) { go.disabled = false; msg.textContent = '可以重试了'; return; }
+      msg.textContent = '尝试过于频繁，请 ' + left + ' 秒后再试';
+      left--;
+      setTimeout(tick, 1000);
+    }
+    tick();
+  }
+
+  function submit() {
+    if (busy || go.disabled) return;
+    var value = pwd.value;
+    if (!value) { msg.textContent = '请输入访问密码'; return; }
+    busy = true; go.disabled = true; msg.textContent = '校验中…';
+
+    // 密码放在请求头里（不进 URL、不进日志）；校验完全在服务端做
+    fetch('/api/login', {
+      method: 'POST',
+      headers: { 'X-Watching-Auth': value },
+      cache: 'no-store'
+    }).then(function (r) {
+      if (r.status === 429) { lock(30); return; }
+      if (r.status !== 200) { msg.textContent = '访问密码错误'; busy = false; go.disabled = false; return; }
+      location.replace(nextPath());
+    }).catch(function () {
+      msg.textContent = '连接失败，请稍后再试';
+      busy = false; go.disabled = false;
+    });
+  }
+
+  go.addEventListener('click', submit);
+  pwd.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 服务端专用程序：只有托盘 + 抓屏推流，不含客户端界面。
+       build: dotnet publish src\Watching.Server\Watching.Server.csproj -c Release -r win-x64 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WatchingServer</AssemblyName>
+    <RootNamespace>Watching.ServerApp</RootNamespace>
+    <ApplicationManifest>..\Watching\app.manifest</ApplicationManifest>
+    <Platforms>AnyCPU</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>1.0.24</Version>
+    <Product>Watching 服务端</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Watching.Core\Watching.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- #35 捐赠作者：三张支付宝收款码内嵌进 exe（设置窗口最后一个卡片用，不加托盘菜单）。
+         逻辑名固定写成 Watching.Assets.donations.xxx.png，Win7 版刻意用同一个名字；
+         DonationAssets 读的时候按后缀 donations.xxx.png 匹配，名字变了也能找到。 -->
+    <EmbeddedResource Include="..\Watching\Server\Assets\donations\*.png">
+      <LogicalName>Watching.Assets.donations.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\Watching\Server\Assets\certs')">
+    <!-- #34 代码签名证书的**公钥**部分（watching-codesign.cer，绝不含私钥）。
+         构建脚本 build-split.ps1 在 publish 之前把它从 %AppData%\Watching\certs\ 复制到
+         ..\Watching\Server\Assets\certs\，这里嵌进 exe —— CertificateSetup 启动时优先读内嵌资源，
+         换机器不用再找 .cer 文件。目录/文件不存在时通配符匹配为空，构建照常，不会报错。 -->
+    <EmbeddedResource Include="..\Watching\Server\Assets\certs\*.cer">
+      <LogicalName>Watching.Assets.certs.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

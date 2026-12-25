@@ -12,12 +12,12 @@ namespace Watching.Common;
 /// </summary>
 public static class PasswordGate
 {
-    private const int Iterations = 120_000;
+    private const int Iterations = 600_000;   // #安全：60 万次 PBKDF2-SHA256，暴力破解成本极高
 
     public static bool HasPassword => AppConfig.Load().HasPassword;
 
     public static void SetPassword(string password)
-    {
+    { using (Watching.Common.Trace.Enter("PasswordGate.SetPassword")) {
         var cfg = AppConfig.Load();
         if (string.IsNullOrEmpty(password))
         {
@@ -26,15 +26,15 @@ public static class PasswordGate
         }
         else
         {
-            var salt = RandomNumberGenerator.GetBytes(16);
+            var salt = Compat.RandomBytes(16);
             cfg.PasswordSalt = Convert.ToBase64String(salt);
             cfg.PasswordHash = Convert.ToBase64String(Hash(password, salt));
         }
         cfg.Save();
-    }
+    } }
 
     public static bool Verify(string password)
-    {
+    { using (Watching.Common.Trace.Enter("PasswordGate.Verify")) {
         var cfg = AppConfig.Load();
         if (!cfg.HasPassword) return true;
         try
@@ -42,14 +42,15 @@ public static class PasswordGate
             var salt = Convert.FromBase64String(cfg.PasswordSalt);
             var expected = Convert.FromBase64String(cfg.PasswordHash);
             var actual = Hash(password ?? string.Empty, salt);
-            return CryptographicOperations.FixedTimeEquals(expected, actual);
+            return Compat.FixedTimeEquals(expected, actual);
         }
         catch
         {
             return false;
         }
-    }
+    } }
 
-    private static byte[] Hash(string password, byte[] salt) =>
-        Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
+    private static byte[] Hash(string password, byte[] salt) { using (Watching.Common.Trace.Enter("PasswordGate.Hash")) { return Compat.Pbkdf2(password, salt, Iterations, 32); } }
 }
+
+// TracePatch:done

@@ -7,6 +7,15 @@
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
   <uses-permission android:name="android.permission.VIBRATE" />
 
+  <!-- 对讲（#19）：手机麦克风 → 服务端。只在用户点 HUD 上「🎤 对讲」时才申请，
+       API 23+ 需要在运行时弹窗授权（MainActivity.ToggleTalk）。
+       关掉对讲 / 退到后台 / 断开连接都会立刻停止 AudioRecord，不会后台偷录。 -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+  <!-- 截图/存帧写到公共「下载/Watching」：Android 7~9（API 24~28）需要这个权限，
+       Android 10+ 走 MediaStore，不需要（也用不了），所以用 maxSdkVersion 限死到 28。 -->
+  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
   <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
   <application android:label="Watching"

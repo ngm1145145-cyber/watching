@@ -7,26 +7,58 @@
         <Image x:Name="ScreenImage" Stretch="Uniform" SnapsToDevicePixels="True"
                RenderOptions.BitmapScalingMode="HighQuality" />
 
-        <!-- 顶部控制条（全屏时自动隐藏） -->
+        <!-- 顶部控制条（全屏时自动隐藏）。两行：
+             第一行 = 状态 + 常用操作（声音/命令/画质/适应/截图/录屏/全屏/断开）；
+             第二行 = #16 的进阶入口（📋 任务管理器 / 🗔 窗口管理器）+ #25 的「打开录屏文件夹」，靠右放，不跟第一行抢宽度。 -->
         <Border x:Name="Hud" VerticalAlignment="Top" Background="#CC0B0E14" Padding="10,8">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="QualityButton" Content="画质:中" Style="{StaticResource FlatButton}"
-                            Click="Quality_Click" Margin="6,0,0,0" ToolTip="点击循环切换 流畅 / 中 / 高清" />
-                    <Button Content="适应窗口" Style="{StaticResource FlatButton}" Click="Fit_Click" Margin="6,0,0,0" />
-                    <Button Content="截图" Style="{StaticResource FlatButton}" Click="Snapshot_Click" Margin="6,0,0,0" />
-                    <Button x:Name="FullscreenButton" Content="全屏 (F11)" Style="{StaticResource AccentButton}"
-                            Click="Fullscreen_Click" Margin="6,0,0,0" />
-                    <Button x:Name="ExitButton" Content="断开" Style="{StaticResource FlatButton}"
-                            Click="Exit_Click" Margin="6,0,0,0" />
-                </StackPanel>
+            <StackPanel>
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="SoundButton" Content="🔊 声音" Style="{StaticResource FlatButton}"
+                                Click="Sound_Click" Margin="0,0,6,0"
+                                ToolTip="监听服务端麦克风：可以选服务端用哪台录音设备，也可以选本机从哪台设备放出来" />
+                        <Button x:Name="CommandButton" Content="⌨ 命令" Style="{StaticResource FlatButton}"
+                                Click="Command_Click" Margin="0,0,6,0"
+                                ToolTip="在服务端执行一条 cmd 命令：服务端第一次会弹窗确认，允许后永久信任" />
+                        <Button x:Name="QualityButton" Content="画质:中" Style="{StaticResource FlatButton}"
+                                Click="Quality_Click" Margin="6,0,0,0" ToolTip="点击循环切换 流畅 / 中 / 高清" />
+                        <Button Content="适应窗口" Style="{StaticResource FlatButton}" Click="Fit_Click" Margin="6,0,0,0" />
+                        <Button Content="截图" Style="{StaticResource FlatButton}" Click="Snapshot_Click" Margin="6,0,0,0" />
+                        <!-- #25 本地录屏：点了开始录，再点停止（文字在「⏺ 录屏」/「⏹ 停止」之间切） -->
+                        <Button x:Name="RecordButton" Content="⏺ 录屏" Style="{StaticResource FlatButton}"
+                                Click="Record_Click" Margin="6,0,0,0"
+                                ToolTip="本地录屏：把正在看的画面录到 下载\Watching（每段 10 分钟或 500MB，总量 2GB 自动删最旧的段；服务端发增量分块时客户端自己补成整帧；有 ffmpeg 时停止后自动转成同名 MP4）。点一下开始，再点停止" />
+                        <Button x:Name="FullscreenButton" Content="全屏 (F11)" Style="{StaticResource AccentButton}"
+                                Click="Fullscreen_Click" Margin="6,0,0,0" />
+                        <Button x:Name="ExitButton" Content="断开" Style="{StaticResource FlatButton}"
+                                Click="Exit_Click" Margin="6,0,0,0" />
+                    </StackPanel>
 
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="StatusPill" Text="等待画面…" VerticalAlignment="Center" Margin="2,0,10,0" />
-                    <TextBlock x:Name="ErrorPill" Foreground="#FCA5A5" VerticalAlignment="Center"
-                               Visibility="Collapsed" TextWrapping="NoWrap" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- #25 录制中的状态：录制时显示「⏺ 录制中 · 已录 12.3 MB · 00:01:32」 -->
+                        <TextBlock x:Name="RecPill" Foreground="{StaticResource Danger}" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Margin="2,0,10,0" Visibility="Collapsed"
+                                   ToolTip="本地录屏进行中：服务端只发增量分块时，客户端会把画面自己补成整帧再写盘（CPU 略升，不影响远程操作）；文件写在 下载\Watching" />
+                        <TextBlock x:Name="StatusPill" Text="等待画面…" VerticalAlignment="Center" Margin="2,0,10,0" />
+                        <TextBlock x:Name="ErrorPill" Foreground="#FCA5A5" VerticalAlignment="Center"
+                                   Visibility="Collapsed" TextWrapping="NoWrap" />
+                    </StackPanel>
+                </DockPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                    <!-- #25 录完一段才露出来：在资源管理器里选中最近录好的文件 -->
+                    <Button x:Name="OpenFolderButton" Content="📂 打开录屏文件夹" Style="{StaticResource FlatButton}"
+                            Padding="10,4" FontSize="12" Margin="0,0,6,0" Visibility="Collapsed"
+                            Click="OpenRecordingFolder_Click"
+                            ToolTip="在资源管理器里选中最近录好的那个文件（下载\Watching）" />
+                    <Button x:Name="TasksButton" Content="📋 任务" Style="{StaticResource FlatButton}"
+                            Padding="10,4" FontSize="12" Click="Tasks_Click"
+                            ToolTip="服务端任务管理器：进程列表（PID / 名称 / 内存 / CPU%），可以结束进程、切换前台、最小化。服务端首次会弹窗确认授权" />
+                    <Button x:Name="WindowsButton" Content="🗔 窗口" Style="{StaticResource FlatButton}"
+                            Padding="10,4" FontSize="12" Margin="6,0,0,0" Click="Windows_Click"
+                            ToolTip="服务端窗口管理器：顶层窗口列表，可以置顶、移动缩放、显示隐藏、关闭、切换到该窗口。服务端首次会弹窗确认授权" />
                 </StackPanel>
-            </DockPanel>
+            </StackPanel>
         </Border>
 
         <!-- 底部：缩放条 -->

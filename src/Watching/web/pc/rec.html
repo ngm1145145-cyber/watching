@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Watching · 录屏</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.5 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+           background: #12151C; color: #E6EAF2; }
+    header { display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+             border-bottom: 1px solid #2C3442; }
+    header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    header a { color: #98A2B3; text-decoration: none; margin-left: auto; }
+    header a:hover { color: #E6EAF2; }
+    main { display: grid; grid-template-columns: 320px 1fr; height: calc(100vh - 53px); }
+    #list { overflow: auto; border-right: 1px solid #2C3442; }
+    .item { padding: 12px 14px; border-bottom: 1px solid #232A36; cursor: pointer; }
+    .item:hover { background: #1B2029; }
+    .item.active { background: #232A36; }
+    .item .name { font-weight: 600; }
+    .item .meta { color: #98A2B3; font-size: 12px; margin-top: 2px; }
+    .empty { padding: 20px 14px; color: #98A2B3; }
+    #player { display: flex; flex-direction: column; background: #0E1116; }
+    #shot { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+    #shot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    #bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+           border-top: 1px solid #2C3442; background: #12151C; }
+    #bar input[type=range] { flex: 1; }
+    button { background: #232A36; color: #E6EAF2; border: 0; border-radius: 6px;
+             padding: 7px 12px; font: inherit; cursor: pointer; }
+    button:hover { background: #2E3646; }
+    #info { color: #98A2B3; font-size: 12px; min-width: 130px; text-align: right; }
+
+    /* 手机竖屏：列表和播放器上下排，别挤成两栏 */
+    @media (max-width: 720px), (pointer: coarse) {
+      main { grid-template-columns: 1fr; grid-template-rows: 40% 1fr; height: calc(100dvh - 53px); }
+      #list { border-right: 0; border-bottom: 1px solid #2C3442; }
+      #bar { flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
+      #bar input[type=range] { flex-basis: 100%; order: 3; }
+      #info { min-width: 0; margin-left: auto; }
+      button { padding: 9px 12px; }
+      header h1 { font-size: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📼 录屏</h1>
+    <span id="hint" style="color:#98A2B3;font-size:12px"></span>
+    <a href="/pc/">← 返回看屏</a>
+  </header>
+
+  <main>
+    <div id="list"><div class="empty">加载中…</div></div>
+
+    <div id="player">
+      <div id="shot"><span style="color:#98A2B3">左侧选一段录屏</span></div>
+      <div id="bar">
+        <button id="play">▶ 播放</button>
+        <input id="seek" type="range" min="0" max="0" value="0" step="1" />
+        <span id="info">-</span>
+        <button id="del" title="删除这一段">🗑</button>
+      </div>
+    </div>
+  </main>
+
+<script>
+(function () {
+  var listEl = document.getElementById('list');
+  var shotEl = document.getElementById('shot');
+  var seek = document.getElementById('seek');
+  var info = document.getElementById('info');
+  var playBtn = document.getElementById('play');
+  var delBtn = document.getElementById('del');
+  var hint = document.getElementById('hint');
+
+  var segments = [];      // [{file,frames,fps,bytes,start,end}]
+  var current = null;     // 当前选中的段
+  var index = 0;          // 当前帧号
+  var playing = false;
+  var timer = null;
+  var img = null;
+
+  function fmtSize(n) {
+    if (n > 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n > 1024) return (n / 1024).toFixed(0) + ' KB';
+    return n + ' B';
+  }
+  function fmtTime(iso) {
+    if (!iso) return '?';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '?';
+    return d.toLocaleString('zh-CN', { hour12: false });
+  }
+  function fmtDuration(seg) {
+    if (!seg.start || !seg.end) return '';
+    var ms = new Date(seg.end) - new Date(seg.start);
+    if (!(ms > 0)) return '';
+    var s = Math.round(ms / 1000);
+    return Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒';
+  }
+
+  function loadList() {
+    hint.textContent = '刷新中…';
+    fetch('/api/recordings', { credentials: 'same-origin' })
+      .then(function (r) {
+        if (r.status === 401) throw new Error('需要访问密码（请先回到 /pc/ 登录）');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        segments = data || [];
+        hint.textContent = segments.length + ' 段';
+        render();
+      })
+      .catch(function (e) {
+        listEl.innerHTML = '<div class="empty">读取失败：' + e.message + '</div>';
+        hint.textContent = '';
+      });
+  }
+
+  function render() {
+    if (!segments.length) {
+      listEl.innerHTML = '<div class="empty">还没有录屏。在服务端设置里勾选「自动录屏」即可。</div>';
+      return;
+    }
+    listEl.innerHTML = '';
+    segments.forEach(function (seg) {
+      var d = document.createElement('div');
+      d.className = 'item' + (current && current.file === seg.file ? ' active' : '');
+      d.innerHTML = '<div class="name">' + seg.file.replace(/\.mjpg$/, '') + '</div>' +
+        '<div class="meta">' + (seg.frames || 0) + ' 帧 · ' + fmtSize(seg.bytes || 0) +
+        (fmtDuration(seg) ? ' · ' + fmtDuration(seg) : '') + '</div>' +
+        '<div class="meta">' + fmtTime(seg.start) + '</div>';
+      d.onclick = function () { select(seg); };
+      listEl.appendChild(d);
+    });
+  }
+
+  function select(seg) {
+    stop();
+    current = seg;
+    index = 0;
+    seek.min = 0;
+    seek.max = Math.max(0, (seg.frames || 1) - 1);
+    seek.value = 0;
+    render();
+    showFrame(0);
+  }
+
+  function showFrame(i) {
+    if (!current) return;
+    index = i;
+    var url = '/api/recordings/' + encodeURIComponent(current.file) + '/frame?i=' + i;
+    if (!img) {
+      img = document.createElement('img');
+      shotEl.innerHTML = '';
+      shotEl.appendChild(img);
+    }
+    img.src = url;
+    seek.value = i;
+    info.textContent = (i + 1) + ' / ' + (current.frames || '?');
+  }
+
+  function play() {
+    if (!current) return;
+    playing = true;
+    playBtn.textContent = '⏸ 暂停';
+    var fps = current.fps || 5;
+    timer = setInterval(function () {
+      if (!playing || !current) return;
+      index++;
+      if (index >= (current.frames || 0)) { index = 0; }
+      showFrame(index);
+    }, Math.max(50, Math.round(1000 / fps)));
+  }
+
+  function stop() {
+    playing = false;
+    if (timer) { clearInterval(timer); timer = null; }
+    playBtn.textContent = '▶ 播放';
+  }
+
+  playBtn.onclick = function () { playing ? stop() : play(); };
+
+  seek.oninput = function () {
+    stop();
+    showFrame(parseInt(seek.value, 10) || 0);
+  };
+
+  delBtn.onclick = function () {
+    if (!current) return;
+    if (!confirm('删除这一段录屏？\n' + current.file)) return;
+    fetch('/api/recordings/' + encodeURIComponent(current.file), {
+      method: 'DELETE', credentials: 'same-origin'
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      stop();
+      current = null;
+      shotEl.innerHTML = '<span style="color:#98A2B3">已删除</span>';
+      img = null;
+      loadList();
+    }).catch(function (e) { alert('删除失败：' + e.message); });
+  };
+
+  loadList();
+  setInterval(function () {
+    // 录制中的段会一直变大：每 10 秒悄悄刷一次列表（不打断播放）
+    if (!playing && !current) loadList();
+  }, 10000);
+})();
+</script>
+</body>
+</html>

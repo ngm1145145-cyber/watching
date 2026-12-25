@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 共享库：服务端和客户端两个 exe 都引用它。
+       源码仍放在 ..\Watching\ 下（用链接方式引入），这样拆分不会动到现有文件路径，
+       老工程 Watching.csproj 可以继续编译，等两个 exe 验证通过再删它。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Watching.Core</AssemblyName>
+    <RootNamespace>Watching</RootNamespace>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <Platforms>AnyCPU</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>1.0.24</Version>
+    <Product>Watching 远程屏幕查看</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 本工程自己的文件（因为关了 EnableDefaultItems，必须显式列出） -->
+    <Compile Include="AppHost.cs" />
+
+    <!-- 共享源码（服务端 + 客户端都会用到） -->
+    <Compile Include="..\Watching\Common\**\*.cs" LinkBase="Common" />
+    <Compile Include="..\Watching\Server\**\*.cs" LinkBase="Server" />
+    <Compile Include="..\Watching\Desktop\**\*.cs" LinkBase="Desktop" />
+
+    <!-- 界面（App.xaml 除外：那个由两个 exe 各自提供） -->
+    <Page Include="..\Watching\Server\**\*.xaml" Exclude="..\Watching\Server\App.xaml" LinkBase="Server" />
+    <Page Include="..\Watching\Desktop\**\*.xaml" LinkBase="Desktop" />
+
+    <!-- 共享样式 -->
+    <Page Include="Themes\Styles.xaml" />
+
+    <!-- 内嵌网页：逻辑名保持 web/xxx 形式（ResourceHelper 用 GetExecutingAssembly 读） -->
+    <EmbeddedResource Include="..\Watching\web\**\*">
+      <Link>web\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <LogicalName>Watching.Core.web.%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+
+    <!-- #35 捐赠作者（客户端半边）：5 张支付宝二维码内嵌进共享库本身。
+         以前放在 WatchingClient / WatchingClientWin7 两个 exe 工程里（LogicalName
+         Watching.Client.Assets.donations.*），而读图的界面代码 Desktop\DonateAssets.cs 是编在
+         本程序集里的 —— 代码和资源不在同一个程序集，只能靠「入口 exe + 已加载程序集」扫一遍，
+         任何一边没生效就整页「二维码不可用」。放这里最省事：谁调 DonateAssets 都能直接命中。
+         逻辑名统一成 Watching.Assets.donations.xxx.png（和服务端 exe 里那份同名不同程序集；
+         客户端进程里不会同时出现两份）。DonateAssets 先按完整逻辑名找，再按后缀
+         donations.xxx.png 兜底。 -->
+    <EmbeddedResource Include="..\Watching\Desktop\Assets\donations\*.png">
+      <Link>Assets\donations\%(Filename)%(Extension)</Link>
+      <LogicalName>Watching.Client.Assets.donations.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

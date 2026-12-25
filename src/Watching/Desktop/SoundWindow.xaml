@@ -1,0 +1,72 @@
+<Window x:Class="Watching.Desktop.SoundWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Watching 声音" Height="580" Width="580"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Bg}">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="监听服务端麦克风" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock x:Name="TargetText" Margin="0,4,0,0" Foreground="{StaticResource FgDim}" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" Margin="0,14,0,0">
+            <TextBlock Text="服务端的录音设备（麦克风）" Foreground="{StaticResource FgDim}" />
+            <Grid Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="ServerDeviceBox" Grid.Column="0" Height="30" Background="#0E1116"
+                          Foreground="{StaticResource Fg}" />
+                <Button x:Name="RefreshButton" Grid.Column="1" Content="刷新" Margin="8,0,0,0"
+                        Style="{StaticResource FlatButton}" Click="Refresh_Click" />
+            </Grid>
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Margin="0,12,0,0">
+            <TextBlock Text="本机播放设备（声音从哪放出来）" Foreground="{StaticResource FgDim}" />
+            <ComboBox x:Name="OutputDeviceBox" Margin="0,6,0,0" Height="30" Background="#0E1116"
+                      Foreground="{StaticResource Fg}" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,16,0,0">
+            <Button x:Name="ToggleButton" Content="开始监听" Style="{StaticResource AccentButton}"
+                    Click="Toggle_Click" />
+            <TextBlock x:Name="StatusText" Margin="14,0,0,0" VerticalAlignment="Center"
+                       Foreground="{StaticResource FgDim}" Text="" TextWrapping="Wrap" MaxWidth="380" />
+        </StackPanel>
+
+        <!-- 对讲（#19）：上行，和上面的「听服务端麦克风」是反方向，可以同时开 -->
+        <StackPanel Grid.Row="4" Margin="0,14,0,0">
+            <Separator Background="{StaticResource Line}" Margin="0,0,0,12" />
+
+            <TextBlock Text="🎤 对讲（这台电脑说话 → 服务端）" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Margin="0,4,0,0" Foreground="{StaticResource FgDim}" FontSize="12" TextWrapping="Wrap"
+                       Text="需要服务端在「设置 → 对讲」里勾上「允许客户端对讲」。服务端会把你的声音放到它自己的扬声器；如果服务端选的是「录成 WAV」，那就只存成音频文件 —— 那不是虚拟麦克风，服务端上的程序读不到。" />
+
+            <TextBlock Text="本机麦克风（用哪个设备采集）" Foreground="{StaticResource FgDim}" Margin="0,10,0,0" />
+            <ComboBox x:Name="MicDeviceBox" Margin="0,6,0,0" Height="30" Background="#0E1116"
+                      Foreground="{StaticResource Fg}" />
+
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <Button x:Name="TalkButton" Content="🎤 开始对讲" Style="{StaticResource AccentButton}"
+                        Click="Talk_Click" />
+                <TextBlock x:Name="TalkStatusText" Margin="14,0,0,0" VerticalAlignment="Center"
+                           Foreground="{StaticResource FgDim}" Text="" TextWrapping="Wrap" MaxWidth="380" />
+            </StackPanel>
+
+            <TextBlock Margin="0,12,0,0" TextWrapping="Wrap"
+                       Foreground="{StaticResource FgDim}" FontSize="12"
+                       Text="说明：服务端同一时间只采一路麦克风来推送，这里选了哪台，服务端就切到哪台——如果服务端正在录屏录声音，两边会互相切换设备。声音走独立的 HTTP 流，跟画面互不影响。对讲和监听可以同时开着（两条独立的流）。" />
+        </StackPanel>
+    </Grid>
+</Window>

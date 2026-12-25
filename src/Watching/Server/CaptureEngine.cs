@@ -30,6 +30,24 @@ public sealed class CaptureEngine : IDisposable
     private DeltaResult _latestDelta;
     private long _seq;
     private volatile bool _forceKeyFrame = true;
+
+    /// <summary>
+    /// 是否启用增量（只发变化的 128×128 分块）。关掉后每帧都发整帧。
+    /// 用静态字段是为了「所有抓屏流（包括之后新建的）都跟着设置走」——
+    /// 之前只设在 CaptureHub 的属性上，新建的流拿不到，开关等于没生效。
+    /// </summary>
+    public static volatile bool GlobalDeltaEnabled = true;
+
+    /// <summary>
+    /// 自动录屏是否开启。开启时每 <see cref="RecordKeyIntervalMs"/> 毫秒强制一张整帧，
+    /// 这样发送链路能持续把整帧交给录制器 —— 有人看时录制也是 5fps。
+    /// </summary>
+    public static volatile bool GlobalRecordWanted;
+
+    /// <summary>录制整帧间隔（200ms = 5fps）。</summary>
+    public const int RecordKeyIntervalMs = 200;
+
+    private long _lastRecordKeyMs;
     private readonly DeltaEncoder _delta = new();
     private int _frameW, _frameH, _screenW, _screenH;
     private double _fpsMeasured;
@@ -60,59 +78,59 @@ public sealed class CaptureEngine : IDisposable
     public bool Active => _subscribers > 0;
 
     public void Start()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.Start")) {
         if (_running) return;
         _running = true;
         _thread = new Thread(Loop) { IsBackground = true, Name = "watching-capture" };
         try { _thread.Priority = ThreadPriority.AboveNormal; } catch { }
         _thread.Start();
-    }
+    } }
 
     public void Subscribe()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.Subscribe")) {
         Interlocked.Increment(ref _subscribers);
         _signal.Set();
-    }
+    } }
 
     public void Unsubscribe()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.Unsubscribe")) {
         if (Interlocked.Decrement(ref _subscribers) < 0) Interlocked.Exchange(ref _subscribers, 0);
-    }
+    } }
 
     public void SetQuality(int q)
-    {
-        _quality = Math.Clamp(q, 20, 95);
+    { using (Watching.Common.Trace.Enter("CaptureEngine.SetQuality")) {
+        _quality = Compat.Clamp(q, 20, 95);
         lock (_gate) _encoder.SetQuality(_quality);
         _forceKeyFrame = true;   // 画质变了必须重发整帧
-    }
+    } }
 
     public void SetFps(int f)
-    {
-        _fps = Math.Clamp(f, 1, 60);
+    { using (Watching.Common.Trace.Enter("CaptureEngine.SetFps")) {
+        _fps = Compat.Clamp(f, 1, 60);
         _signal.Set();
-    }
+    } }
 
     public void SetMaxWidth(int w)
-    {
-        _maxWidth = w <= 0 ? 0 : Math.Clamp(w, 200, 7680);
+    { using (Watching.Common.Trace.Enter("CaptureEngine.SetMaxWidth")) {
+        _maxWidth = w <= 0 ? 0 : Compat.Clamp(w, 200, 7680);
         _signal.Set();
-    }
+    } }
 
     public void SetCrop(Rectangle crop)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.SetCrop")) {
         _crop = crop;
         _signal.Set();
-    }
+    } }
 
     /// <summary>是否把鼠标光标画进画面。</summary>
     public void SetDrawCursor(bool enabled)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.SetDrawCursor")) {
         lock (_gate) _encoder.DrawCursorEnabled = enabled;
         _forceKeyFrame = true;
-    }
+    } }
 
     public bool TryGetLatest(out byte[] jpeg, out long seq, out int w, out int h, out bool cropped)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.TryGetLatest")) {
         // 必须和 Publish 用同一把锁读：否则可能拿到「第 N 帧的图 + 第 N+1 帧的宽高」，
         // 改分辨率 / 改画质那一瞬间客户端就会按错误的尺寸去贴画面
         lock (_gate)
@@ -124,7 +142,7 @@ public sealed class CaptureEngine : IDisposable
             cropped = !_crop.IsEmpty;
             return jpeg != null;
         }
-    }
+    } }
 
     /// <summary>
     /// 等待比 sinceSeq 更新的一帧，最多等 timeoutMs 毫秒。
@@ -205,12 +223,28 @@ public sealed class CaptureEngine : IDisposable
     }
 
     private void Publish()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.Publish")) {
         // 先取再清！以前是「用 _forceKeyFrame 处理完这一帧、最后再置 false」，
         // 于是在抓屏 + 编码这段时间里别人请求的关键帧会被这一句覆盖掉，
         // 新接入的客户端就永远等不到基准整帧（桌面不动时干脆一直黑屏）。
         bool forceKeyFrame = _forceKeyFrame;
         _forceKeyFrame = false;
+
+        // 关闭增量时每帧都发整帧（流量大但画面绝对干净，也不用做分块比对）
+        if (!GlobalDeltaEnabled) forceKeyFrame = true;
+
+        // 自动录屏要求「有人看也 5fps」：每 200ms 强制产出一张整帧，
+        // 发送链路会把这张已编码的整帧交给录制器。代价是每 200ms 多一次整帧编码
+        // （约 15ms → 5×15=75ms/s ≈ 7% 单核），换来录制稳定 5fps，客户端也能更快恢复画面。
+        if (GlobalRecordWanted && !forceKeyFrame)
+        {
+            long nowMs = _clock.ElapsedMilliseconds;
+            if (nowMs - _lastRecordKeyMs >= RecordKeyIntervalMs)
+            {
+                forceKeyFrame = true;
+                _lastRecordKeyMs = nowMs;
+            }
+        }
 
         Rectangle crop;
         int maxWidth;
@@ -312,11 +346,11 @@ public sealed class CaptureEngine : IDisposable
         }
         // 这里不再 _signal.Set()：那个事件现在只用来唤醒抓屏线程自己（订阅/请求关键帧），
         // 客户端等新帧改用 WaitForFrame 的短轮询，免得两边的语义互相打架。
-    }
+    } }
 
     /// <summary>最近一次整帧（关键帧）的快照，供「还没有基准画面」的客户端直接取用。</summary>
     public bool TryGetLatestFull(out DeltaResult delta, out long seq, out int w, out int h)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.TryGetLatestFull")) {
         lock (_gate)
         {
             delta = _latestFull;
@@ -325,7 +359,7 @@ public sealed class CaptureEngine : IDisposable
             h = _latestFullH;
             return delta != null;
         }
-    }
+    } }
 
     private DeltaResult _latestFull;
     private long _latestFullSeq = -1;
@@ -354,7 +388,7 @@ public sealed class CaptureEngine : IDisposable
 
     /// <summary>取最新一帧的「可发送内容」（整帧或若干变化分块）。</summary>
     public bool TryGetLatestDelta(out DeltaResult delta, out long seq, out int w, out int h)
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.TryGetLatestDelta")) {
         // 同样必须在锁里读全，保证 delta / seq / 宽高 是同一帧的
         lock (_gate)
         {
@@ -364,7 +398,7 @@ public sealed class CaptureEngine : IDisposable
             h = _frameH;
             return delta != null;
         }
-    }
+    } }
 
     /// <summary>请求下一次抓屏顺便编码一张 JPEG（HTTP 抓图接口用）。</summary>
     public void RequestSnapshot() => Interlocked.Exchange(ref _snapshotWanted, 1);
@@ -398,7 +432,7 @@ public sealed class CaptureEngine : IDisposable
     public int SubscriberCount => _subscribers;
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("CaptureEngine.Dispose")) {
         _running = false;
         _signal.Set();
 
@@ -417,5 +451,7 @@ public sealed class CaptureEngine : IDisposable
         {
             Log.Write("抓屏线程 1.5 秒内没退出来，保留资源等它自己结束（避免释放后仍在使用）");
         }
-    }
+    } }
 }
+
+// TracePatch:done

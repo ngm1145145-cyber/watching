@@ -82,13 +82,13 @@ public sealed class DeltaEncoder : IDisposable
     ///   WATCHING_DELTA_TOLERANCE=n  → 调整噪声容差
     /// </summary>
     public static void ApplyEnvOverrides(DeltaEncoder encoder)
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.ApplyEnvOverrides")) {
         var th = Environment.GetEnvironmentVariable("WATCHING_DELTA_THRESHOLD");
-        if (double.TryParse(th, out var t)) encoder.FullFrameThreshold = Math.Clamp(t, 0.05, 1.0);
+        if (double.TryParse(th, out var t)) encoder.FullFrameThreshold = Compat.Clamp(t, 0.05, 1.0);
 
         var tol = Environment.GetEnvironmentVariable("WATCHING_DELTA_TOLERANCE");
-        if (int.TryParse(tol, out var n)) encoder.NoiseTolerance = Math.Clamp(n, 0, 40);
-    }
+        if (int.TryParse(tol, out var n)) encoder.NoiseTolerance = Compat.Clamp(n, 0, 40);
+    } }
 
     /// <summary>实际发出的字节数（整帧 + 所有分块）。</summary>
     public long SentBytes { get; private set; }
@@ -102,7 +102,7 @@ public sealed class DeltaEncoder : IDisposable
     public DeltaEncoder(int tileSize = 128)
     {
         // 128 是折中值：块小定位准但协议开销大，块大则单块传得多
-        TileSize = Math.Clamp(tileSize, 64, 512);
+        TileSize = Compat.Clamp(tileSize, 64, 512);
     }
 
     /// <summary>
@@ -113,7 +113,7 @@ public sealed class DeltaEncoder : IDisposable
     /// <param name="forceKeyFrame">强制发整帧（新客户端接入、刚改过画质等）。</param>
     public DeltaResult Process(Bitmap bmp, int quality, bool forceKeyFrame,
         ImageCodecInfo codec, EncoderParameters encoderParams)
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.Process")) {
         lock (_gate)
         {
             int w = bmp.Width, h = bmp.Height;
@@ -226,23 +226,23 @@ public sealed class DeltaEncoder : IDisposable
             _useA = !_useA;
             return result;
         }
-    }
+    } }
 
     private byte[] _pixelA, _pixelB;
     private bool _useA = true;
 
     private Rectangle TileRect(int tx, int ty, int w, int h)
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.TileRect")) {
         int x = tx * TileSize;
         int y = ty * TileSize;
         return new Rectangle(x, y, Math.Min(TileSize, w - x), Math.Min(TileSize, h - y));
-    }
+    } }
 
     // 分块位图复用池：每帧新建 Bitmap 会拖慢抓屏循环
     private readonly Dictionary<(int w, int h), Bitmap> _tilePool = new();
 
     private Bitmap GetTileBitmap(Rectangle rect)
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.GetTileBitmap")) {
         var key = (rect.Width, rect.Height);
         if (!_tilePool.TryGetValue(key, out var bmp))
         {
@@ -250,10 +250,10 @@ public sealed class DeltaEncoder : IDisposable
             _tilePool[key] = bmp;
         }
         return bmp;
-    }
+    } }
 
     private void ResetLayout(int w, int h, int tilesX, int tilesY)
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.ResetLayout")) {
         _width = w;
         _height = h;
         _tilesX = tilesX;
@@ -262,7 +262,7 @@ public sealed class DeltaEncoder : IDisposable
         _framesSinceKey = KeyFrameInterval;
         _prevHashes = new ulong[tilesY][];
         for (int ty = 0; ty < tilesY; ty++) _prevHashes[ty] = new ulong[tilesX];
-    }
+    } }
 
     /// <summary>
     /// 把位图读成紧凑的 32bpp 像素数组（比 GetPixel 快几个数量级）。
@@ -270,7 +270,7 @@ public sealed class DeltaEncoder : IDisposable
     /// 4MB（4K 下 33MB）的数组 + 触发 GC。
     /// </summary>
     private static byte[] ReadPixels(Bitmap bmp, byte[] reuse)
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.ReadPixels")) {
         int w = bmp.Width, h = bmp.Height;
         int need = w * h * 4;
         if (reuse == null || reuse.Length != need) reuse = new byte[need];
@@ -289,7 +289,7 @@ public sealed class DeltaEncoder : IDisposable
         {
             bmp.UnlockBits(data);
         }
-    }
+    } }
 
     /// <summary>
     /// 判断一块是否真的变了。
@@ -301,7 +301,7 @@ public sealed class DeltaEncoder : IDisposable
     /// 而光标/文字边缘是 100 以上的跳变，用 56 当阈值两边都不会误判。
     /// </summary>
     private bool TileChanged(byte[] cur, int imageWidth, Rectangle rect, byte[] prev)
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.TileChanged")) {
         if (prev == null) return true;
 
         long diff = 0;
@@ -333,13 +333,13 @@ public sealed class DeltaEncoder : IDisposable
 
         // 平均差很小，但有明显跳变的样点：光标、小图标、单个字符
         return maxDelta >= StrongChangeThreshold;
-    }
+    } }
 
     /// <summary>单个样点算「确实变了」的阈值（0~255）。JPEG 噪声远低于它。</summary>
     private const int StrongChangeThreshold = 56;
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("DeltaEncoder.Dispose")) {
         _prevPixels = null;
         _prevHashes = null;
         foreach (var b in _tilePool.Values)
@@ -347,5 +347,7 @@ public sealed class DeltaEncoder : IDisposable
             try { b.Dispose(); } catch { }
         }
         _tilePool.Clear();
-    }
+    } }
 }
+
+// TracePatch:done

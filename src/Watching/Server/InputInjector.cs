@@ -38,7 +38,7 @@ public static class InputInjector
 
     /// <summary>x / y 为屏幕绝对像素坐标（虚拟桌面坐标系）。</summary>
     public static void MouseMove(double x, double y)
-    {
+    { using (Watching.Common.Trace.Enter("InputInjector.MouseMove")) {
         int vx = User32.GetSystemMetrics(User32.SM_XVIRTUALSCREEN);
         int vy = User32.GetSystemMetrics(User32.SM_YVIRTUALSCREEN);
         int vw = Math.Max(1, User32.GetSystemMetrics(User32.SM_CXVIRTUALSCREEN));
@@ -47,8 +47,8 @@ public static class InputInjector
         // 归一化到 0..65535
         double nx = (x - vx) * 65535.0 / Math.Max(1, vw - 1);
         double ny = (y - vy) * 65535.0 / Math.Max(1, vh - 1);
-        nx = Math.Clamp(nx, 0, 65535);
-        ny = Math.Clamp(ny, 0, 65535);
+        nx = Compat.Clamp(nx, 0, 65535);
+        ny = Compat.Clamp(ny, 0, 65535);
 
         var input = new User32.INPUT
         {
@@ -64,10 +64,10 @@ public static class InputInjector
             }
         };
         Send(input);
-    }
+    } }
 
     public static void MouseButton(string button, bool down)
-    {
+    { using (Watching.Common.Trace.Enter("InputInjector.MouseButton")) {
         uint flag = button?.ToLowerInvariant() switch
         {
             "right" => down ? User32.MOUSEEVENTF_RIGHTDOWN : User32.MOUSEEVENTF_RIGHTUP,
@@ -81,10 +81,10 @@ public static class InputInjector
             u = new User32.INPUTUNION { mi = new User32.MOUSEINPUT { dwFlags = flag } }
         };
         Send(input);
-    }
+    } }
 
     public static void MouseWheel(int delta, bool horizontal = false)
-    {
+    { using (Watching.Common.Trace.Enter("InputInjector.MouseWheel")) {
         var input = new User32.INPUT
         {
             type = User32.INPUT_MOUSE,
@@ -98,17 +98,28 @@ public static class InputInjector
             }
         };
         Send(input);
-    }
+    } }
 
     // ---------------- 键盘 ----------------
 
-    /// <summary>发送一个组合键/按键。key 可以是单个字符、名字（enter/f5）或 VK 十六进制（0x41）。</summary>
-    public static void Key(string key, bool ctrl, bool alt, bool shift, bool win)
-    {
+    /// <summary>
+    /// 发送一个组合键/按键。key 可以是单个字符、名字（enter/f5）或 VK 十六进制（0x41）。
+    ///
+    /// up（#15 屏幕键盘用，可选，老客户端不传）：
+    ///   null  → 按下 + 抬起，一次完整敲击；
+    ///   false → 只按下（手机按住方向键/退格不放）；
+    ///   true  → 只抬起（手机松手）。
+    /// </summary>
+    public static void Key(string key, bool ctrl, bool alt, bool shift, bool win, bool? up = null)
+    { using (Watching.Common.Trace.Enter("InputInjector.Key")) {
         if (string.IsNullOrEmpty(key)) return;
 
         if (!TryResolveVirtualKey(key, out ushort vk, out ushort scan, out bool unicode, out char literal))
             return;
+
+        // 不传 up 时两个方向都要发，行为与以前完全一致
+        bool sendDown = up != true;
+        bool sendUp = up != false;
 
         var mods = new List<(ushort vk, ushort scan)>();
         if (ctrl) mods.Add((0x11, 0));
@@ -118,33 +129,39 @@ public static class InputInjector
 
         var inputs = new List<User32.INPUT>(mods.Count * 2 + 2);
 
-        foreach (var (mvk, mscan) in mods)
-            inputs.Add(MakeKey(mvk, mscan, false, IsExtendedVk(mvk)));
+        if (sendDown)
+        {
+            foreach (var (mvk, mscan) in mods)
+                inputs.Add(MakeKey(mvk, mscan, false, IsExtendedVk(mvk)));
+        }
 
         if (unicode)
         {
-            inputs.Add(MakeUnicode(literal, false));
-            inputs.Add(MakeUnicode(literal, true));
+            if (sendDown) inputs.Add(MakeUnicode(literal, false));
+            if (sendUp) inputs.Add(MakeUnicode(literal, true));
         }
         else
         {
             bool ext = IsExtendedVk(vk);
-            inputs.Add(MakeKey(vk, scan, false, ext));
-            inputs.Add(MakeKey(vk, scan, true, ext));
+            if (sendDown) inputs.Add(MakeKey(vk, scan, false, ext));
+            if (sendUp) inputs.Add(MakeKey(vk, scan, true, ext));
         }
 
-        for (int i = mods.Count - 1; i >= 0; i--)
-            inputs.Add(MakeKey(mods[i].vk, mods[i].scan, true, IsExtendedVk(mods[i].vk)));
+        if (sendUp)
+        {
+            for (int i = mods.Count - 1; i >= 0; i--)
+                inputs.Add(MakeKey(mods[i].vk, mods[i].scan, true, IsExtendedVk(mods[i].vk)));
+        }
 
-        Send(inputs.ToArray());
-    }
+        if (inputs.Count > 0) Send(inputs.ToArray());
+    } }
 
     /// <summary>
     /// 这些键必须带 KEYEVENTF_EXTENDEDKEY，否则会被当成小键盘上的同名键：
     /// 方向键会变成 4/8/6/2、Home/End 变 7/1、Delete 变小数点，
     /// 游戏和用底层钩子的老程序尤其明显。
     /// </summary>
-    private static bool IsExtendedVk(ushort vk) => vk switch
+    private static bool IsExtendedVk(ushort vk) { using (Watching.Common.Trace.Enter("InputInjector.IsExtendedVk")) { return vk switch
     {
         0x21 or 0x22 or 0x23 or 0x24 => true,   // PageUp / PageDown / End / Home
         0x25 or 0x26 or 0x27 or 0x28 => true,   // 左 / 上 / 右 / 下
@@ -153,10 +170,10 @@ public static class InputInjector
         0x6F => true,                           // 小键盘 /
         0xA3 or 0xA5 => true,                   // 右 Ctrl / 右 Alt
         _ => false
-    };
+    }; } }
 
     private static bool TryResolveVirtualKey(string key, out ushort vk, out ushort scan, out bool unicode, out char literal)
-    {
+    { using (Watching.Common.Trace.Enter("InputInjector.TryResolveVirtualKey")) {
         vk = 0; scan = 0; unicode = false; literal = '\0';
         if (string.IsNullOrEmpty(key)) return false;
 
@@ -194,14 +211,14 @@ public static class InputInjector
 
         if (NamedKeys.TryGetValue(k, out vk)) return true;
 
-        if (k.StartsWith("f", StringComparison.OrdinalIgnoreCase) && int.TryParse(k.AsSpan(1), out int fn)
+        if (k.StartsWith("f", StringComparison.OrdinalIgnoreCase) && Compat.TryParseInt(k.AsSpan(1), out int fn)
             && fn >= 1 && fn <= 24)
         {
             vk = (ushort)(0x70 + fn - 1);
             return true;
         }
 
-        if (k.StartsWith("0x") && ushort.TryParse(k.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out ushort hex))
+        if (k.StartsWith("0x") && Compat.TryParseUShortHex(k.AsSpan(2), out ushort hex))
         {
             vk = hex;
             return true;
@@ -214,10 +231,10 @@ public static class InputInjector
         }
 
         return false;
-    }
+    } }
 
     private static User32.INPUT MakeKey(ushort vk, ushort scan, bool up, bool extended)
-    {
+    { using (Watching.Common.Trace.Enter("InputInjector.MakeKey")) {
         uint flags = 0;
         if (up) flags |= User32.KEYEVENTF_KEYUP;
         if (extended) flags |= User32.KEYEVENTF_EXTENDEDKEY;
@@ -233,10 +250,10 @@ public static class InputInjector
                 ki = new User32.KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags }
             }
         };
-    }
+    } }
 
     private static User32.INPUT MakeUnicode(char c, bool up)
-    {
+    { using (Watching.Common.Trace.Enter("InputInjector.MakeUnicode")) {
         return new User32.INPUT
         {
             type = User32.INPUT_KEYBOARD,
@@ -250,10 +267,10 @@ public static class InputInjector
                 }
             }
         };
-    }
+    } }
 
     private static void Send(params User32.INPUT[] inputs)
-    {
+    { using (Watching.Common.Trace.Enter("InputInjector.Send")) {
         try
         {
             uint sent = User32.SendInput((uint)inputs.Length, inputs, InputSize);
@@ -267,5 +284,7 @@ public static class InputInjector
         {
             Log.Error("输入注入失败", ex);
         }
-    }
+    } }
 }
+
+// TracePatch:done

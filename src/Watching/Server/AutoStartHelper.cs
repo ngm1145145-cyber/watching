@@ -16,7 +16,7 @@ public static class AutoStartHelper
         {
             try
             {
-                var exe = Environment.ProcessPath;
+                var exe = Compat.ExecutablePath;
                 if (!string.IsNullOrEmpty(exe)) return exe;
                 return System.Reflection.Assembly.GetEntryAssembly()?.Location;
             }
@@ -25,17 +25,17 @@ public static class AutoStartHelper
     }
 
     public static bool IsEnabled()
-    {
+    { using (Watching.Common.Trace.Enter("AutoStartHelper.IsEnabled")) {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKey, false);
             return key?.GetValue(ValueName) != null;
         }
         catch { return false; }
-    }
+    } }
 
     public static bool Apply(bool enabled)
-    {
+    { using (Watching.Common.Trace.Enter("AutoStartHelper.Apply")) {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKey, true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
@@ -58,5 +58,7 @@ public static class AutoStartHelper
             Log.Error("设置开机启动失败", ex);
             return false;
         }
-    }
+    } }
 }
+
+// TracePatch:done

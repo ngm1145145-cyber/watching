@@ -9,8 +9,8 @@
     <RootNamespace>Watching.Mobile</RootNamespace>
     <AssemblyName>WatchingMobile</AssemblyName>
     <ApplicationId>com.watching.mobile</ApplicationId>
-    <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>1.0.12</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.24</ApplicationDisplayVersion>
 
     <!-- 直接产出可安装的 APK -->
     <AndroidPackageFormat>apk</AndroidPackageFormat>
@@ -28,5 +28,17 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);XA4301;CS0618</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- #35 捐赠作者（安卓端）：5 张二维码内嵌进 APK，程序里用 Assembly.GetManifestResourceStream 读。
+         Assets\ 下的文件默认会被安卓 SDK 自动当成 AndroidAsset 打进 APK（MonoAndroidAssetsPrefix），
+         这里先 Remove 掉再按 EmbeddedResource 收，免得同一张图打进 APK 两遍。
+         LogicalName 用 Watching.Mobile.Assets.*，和桌面端 Watching.Client.Assets.*、
+         服务端 Watching.Assets.* 都区分开。 -->
+    <AndroidAsset Remove="Assets\donations\**\*.png" />
+    <EmbeddedResource Include="Assets\donations\*.png">
+      <LogicalName>Watching.Mobile.Assets.donations.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
 
 </Project>

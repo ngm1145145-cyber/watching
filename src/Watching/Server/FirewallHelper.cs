@@ -22,7 +22,7 @@ public static class FirewallHelper
 
     /// <summary>当前进程是否以管理员身份运行。</summary>
     public static bool IsElevated()
-    {
+    { using (Watching.Common.Trace.Enter("FirewallHelper.IsElevated")) {
         try
         {
             using var identity = WindowsIdentity.GetCurrent();
@@ -33,24 +33,24 @@ public static class FirewallHelper
         {
             return false;
         }
-    }
+    } }
 
     /// <summary>查询指定名字的防火墙规则是否存在。</summary>
     public static bool RuleExists(string ruleName)
-    {
+    { using (Watching.Common.Trace.Enter("FirewallHelper.RuleExists")) {
         var output = RunNetsh($"advfirewall firewall show rule name=\"{ruleName}\"");
         return output != null && output.Contains(ruleName, StringComparison.OrdinalIgnoreCase);
-    }
+    } }
 
     /// <summary>两条规则（TCP + UDP）是否都已存在。</summary>
-    public static bool BothRulesExist() => RuleExists(TcpRuleName) && RuleExists(UdpRuleName);
+    public static bool BothRulesExist() { using (Watching.Common.Trace.Enter("FirewallHelper.BothRulesExist")) { return RuleExists(TcpRuleName) && RuleExists(UdpRuleName); } }
 
     /// <summary>
     /// 静默添加规则（仅当本进程已是管理员时才会成功）。
     /// 返回 true 表示添加后规则确实存在。
     /// </summary>
     public static bool TryAddRulesQuietly(int port, out string message)
-    {
+    { using (Watching.Common.Trace.Enter("FirewallHelper.TryAddRulesQuietly")) {
         message = null;
         if (!IsElevated())
         {
@@ -64,13 +64,13 @@ public static class FirewallHelper
         bool ok = BothRulesExist();
         message = ok ? "已放行" : "规则添加后仍查询不到，可能被安全软件拦截";
         return ok;
-    }
+    } }
 
     /// <summary>
     /// 弹出 UAC 提权对话框来添加规则（服务端设置里的「一键放行」按钮）。
     /// </summary>
     public static bool AddRulesWithElevation(int port, out string message)
-    {
+    { using (Watching.Common.Trace.Enter("FirewallHelper.AddRulesWithElevation")) {
         message = null;
 
         if (IsElevated())
@@ -127,27 +127,27 @@ public static class FirewallHelper
             Log.Error("添加防火墙规则失败", ex);
             return false;
         }
-    }
+    } }
 
     /// <summary>删除自己的规则（卸载/排查用）。</summary>
     public static void RemoveRules(int port)
-    {
+    { using (Watching.Common.Trace.Enter("FirewallHelper.RemoveRules")) {
         AddRule(TcpRuleName, port, "TCP", remove: true);
         AddRule(UdpRuleName, port, "UDP", remove: true);
-    }
+    } }
 
     private static void AddRule(string name, int port, string protocol, bool remove = false)
-    {
+    { using (Watching.Common.Trace.Enter("FirewallHelper.AddRule")) {
         if (remove)
         {
             RunNetsh($"advfirewall firewall delete rule name=\"{name}\"");
             return;
         }
         RunNetsh($"advfirewall firewall add rule name=\"{name}\" dir=in action=allow protocol={protocol} localport={port}");
-    }
+    } }
 
     private static string RunNetsh(string arguments)
-    {
+    { using (Watching.Common.Trace.Enter("FirewallHelper.RunNetsh")) {
         try
         {
             var psi = new ProcessStartInfo("netsh", arguments)
@@ -171,5 +171,7 @@ public static class FirewallHelper
             Log.Error("执行 netsh 失败", ex);
             return null;
         }
-    }
+    } }
 }
+
+// TracePatch:done

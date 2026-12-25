@@ -1,0 +1,232 @@
+<Window x:Class="Watching.Desktop.WindowManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Watching · 窗口管理器" Height="700" Width="1180"
+        MinHeight="460" MinWidth="860"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Bg}">
+    <Window.Resources>
+        <!-- 窗口行：默认 ListViewItem 是浅色高亮的，必须换成暗色 -->
+        <Style x:Key="WindowRowStyle" TargetType="ListViewItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{StaticResource Fg}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <Border x:Name="bd" Background="Transparent" BorderBrush="#1E242E"
+                                BorderThickness="0,0,0,1">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#20262F" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource PanelHi}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="GridViewColumnHeader">
+            <Setter Property="Foreground" Value="{StaticResource FgDim}" />
+            <Setter Property="Background" Value="{StaticResource Panel}" />
+            <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridViewColumnHeader">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 危险按钮（关闭窗口） -->
+        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+            <Setter Property="Background" Value="{StaticResource Danger}" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 顶部：来源 + 过滤 + 刷新 -->
+        <Border Grid.Row="0" Background="{StaticResource Panel}" Padding="10,8">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <CheckBox x:Name="UntitledCheck" Content="显示无标题窗口" VerticalAlignment="Center"
+                              Margin="0,0,12,0" Checked="Untitled_Changed" Unchecked="Untitled_Changed"
+                              ToolTip="系统里有很多无标题的隐藏辅助窗口（输入法、钩子窗口），默认不列出来" />
+                    <CheckBox x:Name="AutoRefreshCheck" Content="每 2 秒自动刷新" IsChecked="True"
+                              VerticalAlignment="Center" Margin="0,0,10,0"
+                              ToolTip="自动刷新只更新内容，不重排列表，选中行和滚动位置都不会动" />
+                    <Button Content="刷新" Style="{StaticResource FlatButton}" Click="Refresh_Click" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="SourceText" Text="本机" VerticalAlignment="Center"
+                               Foreground="{StaticResource FgDim}" Margin="2,0,12,0" />
+                    <TextBlock Text="过滤" VerticalAlignment="Center" Foreground="{StaticResource FgDim}"
+                               Margin="0,0,6,0" />
+                    <TextBox x:Name="FilterBox" Width="250" Height="28" VerticalContentAlignment="Center"
+                             TextChanged="Filter_Changed"
+                             ToolTip="按标题 / 进程名 / 类名过滤（包含即匹配，忽略大小写）" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 窗口列表 -->
+        <ListView x:Name="WindowList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                  ItemContainerStyle="{StaticResource WindowRowStyle}"
+                  SelectionChanged="WindowList_SelectionChanged"
+                  MouseDoubleClick="WindowList_MouseDoubleClick"
+                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                  ToolTip="双击一行 = 切换到该窗口">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="句柄" Width="112">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding HwndText}" Margin="10,6,4,6"
+                                           FontFamily="Consolas" FontSize="12"
+                                           Foreground="{StaticResource FgDim}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+                    <GridViewColumn Header="标题" Width="302">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Title}" Margin="2,6,4,6"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+                    <GridViewColumn Header="类名" Width="150">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding ClassName}" Margin="2,6,4,6"
+                                           FontFamily="Consolas" FontSize="12"
+                                           Foreground="{StaticResource FgDim}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+                    <GridViewColumn Header="进程" Width="140">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Process}" Margin="2,6,4,6"
+                                           TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+                    <GridViewColumn Header="PID" Width="66">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding PidText}" Margin="2,6,4,6"
+                                           Foreground="{StaticResource FgDim}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+                    <GridViewColumn Header="位置" Width="98">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding PositionText}" Margin="2,6,4,6"
+                                           Foreground="{StaticResource FgDim}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+                    <GridViewColumn Header="尺寸" Width="100">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding SizeText}" Margin="2,6,4,6"
+                                           Foreground="{StaticResource FgDim}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+
+                    <GridViewColumn Header="状态" Width="170">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StateText}" Margin="2,6,4,6"
+                                           Foreground="{StaticResource FgDim}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+
+        <!-- 移动 / 缩放 -->
+        <Border Grid.Row="2" Background="{StaticResource Panel}" Padding="10,7">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="位置 / 尺寸" VerticalAlignment="Center"
+                           Foreground="{StaticResource FgDim}" Margin="2,0,10,0" />
+                <TextBlock Text="X" VerticalAlignment="Center" Foreground="{StaticResource FgDim}" Margin="0,0,4,0" />
+                <TextBox x:Name="XBox" Width="66" Height="26" VerticalContentAlignment="Center" />
+                <TextBlock Text="Y" VerticalAlignment="Center" Foreground="{StaticResource FgDim}" Margin="10,0,4,0" />
+                <TextBox x:Name="YBox" Width="66" Height="26" VerticalContentAlignment="Center" />
+                <TextBlock Text="宽" VerticalAlignment="Center" Foreground="{StaticResource FgDim}" Margin="10,0,4,0" />
+                <TextBox x:Name="WBox" Width="72" Height="26" VerticalContentAlignment="Center" />
+                <TextBlock Text="高" VerticalAlignment="Center" Foreground="{StaticResource FgDim}" Margin="10,0,4,0" />
+                <TextBox x:Name="HBox" Width="72" Height="26" VerticalContentAlignment="Center" />
+                <Button x:Name="MoveButton" Content="应用移动 / 缩放" Style="{StaticResource FlatButton}"
+                        Margin="12,0,0,0" Padding="12,4" IsEnabled="False" Click="Move_Click"
+                        ToolTip="只改数字里的这一项：留空的项按「不动」处理" />
+                <TextBlock Text="（选一行会自动填入它的位置和尺寸，改完点「应用」）"
+                           VerticalAlignment="Center" Foreground="{StaticResource FgDim}"
+                           FontSize="11.5" Margin="12,0,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- 操作栏 -->
+        <Border Grid.Row="3" Background="{StaticResource Panel}" Padding="10,8">
+            <DockPanel LastChildFill="True">
+                <TextBlock x:Name="StatusText" DockPanel.Dock="Right" VerticalAlignment="Center"
+                           Foreground="{StaticResource FgDim}" Margin="12,0,2,0"
+                           TextTrimming="CharacterEllipsis" MaxWidth="400" />
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="TopmostButton" Content="⬆ 置顶" Style="{StaticResource FlatButton}"
+                            IsEnabled="False" Click="Topmost_Click"
+                            ToolTip="把这个窗口钉在最前面（再点一次取消）" />
+                    <Button x:Name="ShowButton" Content="👁 显示" Style="{StaticResource FlatButton}"
+                            IsEnabled="False" Margin="8,0,0,0" Click="Show_Click"
+                            ToolTip="隐藏 / 显示这个窗口（隐藏后会先确认；藏起来的窗口仍在列表里，可以再显示回来）" />
+                    <Button x:Name="ActivateButton" Content="⤒ 切换到该窗口" Style="{StaticResource FlatButton}"
+                            IsEnabled="False" Margin="8,0,0,0" Click="Activate_Click"
+                            ToolTip="把它切到最前面（UAC 提权窗口会被系统拦下）" />
+                    <Button x:Name="CloseButton" Content="✖ 关闭窗口" Style="{StaticResource DangerButton}"
+                            IsEnabled="False" Margin="8,0,0,0" Click="Close_Click"
+                            ToolTip="发 WM_CLOSE（等同点右上角 ✕，会二次确认；对方可能弹保存提示）" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 底部说明 -->
+        <Border Grid.Row="4" Background="{StaticResource Bg}" Padding="12,6">
+            <TextBlock Foreground="{StaticResource FgDim}" FontSize="11.5" TextWrapping="Wrap"
+                       Text="只列顶层可见窗口（无标题的系统辅助窗口默认隐藏）。“关闭窗口”发的是 WM_CLOSE，不是强杀进程；以管理员身份运行的程序、别的用户会话的窗口会被系统拒绝操作。" />
+        </Border>
+    </Grid>
+</Window>

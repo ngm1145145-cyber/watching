@@ -55,19 +55,25 @@ try {
 if ($rel) {
     Write-Host ("release exists: id=" + $rel.id + " name=" + $rel.name)
 } else {
-    $title = (Get-Content -LiteralPath (Join-Path $root '.release-title.txt') -Raw -Encoding UTF8).Trim()
-    $notes = Get-Content -LiteralPath (Join-Path $root '.release-notes.md') -Raw -Encoding UTF8
+    # Force plain strings: Get-Content returns string objects that ConvertTo-Json can decorate
+    # with PSPath/PSDrive note properties, which the GitHub API rejects.
+    [string]$title = (Get-Content -LiteralPath (Join-Path $root '.release-title.txt') -Raw -Encoding UTF8).Trim()
+    [string]$notes = (Get-Content -LiteralPath (Join-Path $root '.release-notes.md') -Raw -Encoding UTF8)
+
     $payload = @{
-        tag_name   = $Tag
+        tag_name   = [string]$Tag
         name       = $title
         body       = $notes
         draft      = $false
         prerelease = $false
-    } | ConvertTo-Json -Depth 4
+    }
+    $json = ConvertTo-Json -InputObject $payload -Depth 4
+    $tmpJson = Join-Path $env:TEMP 'watching-release.json'
+    [IO.File]::WriteAllText($tmpJson, $json, (New-Object Text.UTF8Encoding($false)))
 
     $rel = Invoke-RestMethod -Method Post -Headers $h `
         -ContentType 'application/json; charset=utf-8' `
-        -Body ([Text.Encoding]::UTF8.GetBytes($payload)) `
+        -Body ([IO.File]::ReadAllBytes($tmpJson)) `
         -Uri "https://api.github.com/repos/$Repo/releases" -TimeoutSec 180
     Write-Host ("release created: id=" + $rel.id)
 }
@@ -75,7 +81,7 @@ if ($rel) {
 $assets = @(
     @{ path = (Join-Path $root 'dist\Watching-win-x64-selfcontained.zip'); name = 'Watching-win-x64-selfcontained.zip' },
     @{ path = (Join-Path $root 'dist\Watching-win-x64-framework.zip');     name = 'Watching-win-x64-framework.zip' },
-    @{ path = (Join-Path $root 'dist\apk\WatchingMobile-1.0.11.apk');      name = 'WatchingMobile-1.0.11.apk' }
+    @{ path = (Join-Path $root ('dist\apk\WatchingMobile-' + ($Tag -replace '^v', '') + '.apk')); name = ('WatchingMobile-' + ($Tag -replace '^v', '') + '.apk') }
 )
 
 foreach ($a in $assets) {

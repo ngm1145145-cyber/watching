@@ -44,5 +44,26 @@ public static class Log
     }
 
     public static void Error(string message, Exception ex = null)
-        => Write("[ERROR] " + message + (ex == null ? "" : $" :: {ex.GetType().Name}: {ex.Message}"));
+    {
+        if (ex == null) { Write("[ERROR] " + message); return; }
+
+        // 把 InnerException 链也写出来（XamlParseException 的真正原因都在内层），
+        // 否则只看 "设置属性 Style 时引发了异常" 根本定位不到是哪个资源 key。
+        var sb = new System.Text.StringBuilder();
+        sb.Append("[ERROR] ").Append(message).Append(" :: ").Append(ex.GetType().Name).Append(": ").Append(ex.Message);
+        var inner = ex.InnerException;
+        int depth = 0;
+        while (inner != null && depth < 6)
+        {
+            sb.Append(" | INNER ").Append(inner.GetType().Name).Append(": ").Append(inner.Message);
+            inner = inner.InnerException;
+            depth++;
+        }
+        if (ex is System.Windows.Markup.XamlParseException x)
+        {
+            sb.Append(" | XAML Line=").Append(x.LineNumber).Append(" Pos=").Append(x.LinePosition);
+        }
+        sb.Append(" | STACK ").Append(ex.StackTrace ?? "");
+        Write(sb.ToString());
+    }
 }

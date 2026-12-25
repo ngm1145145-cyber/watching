@@ -155,6 +155,25 @@ public sealed class ClientMessage
     [JsonPropertyName("key")] public string Key { get; set; }
     [JsonPropertyName("delta")] public int? Delta { get; set; }
 
+    // ---- 键盘修饰键（#15 屏幕键盘）：服务端 HandleInput → InputInjector.Key 已经在用，
+    //      以前安卓端没有这几个字段，只能发「裸按键」。字段名和共享工程 Protocol.cs 完全一致。 ----
+    [JsonPropertyName("ctrl")] public bool? Ctrl { get; set; }
+    [JsonPropertyName("alt")] public bool? Alt { get; set; }
+    [JsonPropertyName("shift")] public bool? Shift { get; set; }
+    [JsonPropertyName("win")] public bool? Win { get; set; }
+
+    /// <summary>
+    /// #15 屏幕键盘的按下 / 抬起标记（可选，和 Windows 端 Protocol 保持一致）：
+    ///   null（不传）→ 服务端做「按下 + 抬起」一次完整敲击（老客户端行为）；
+    ///   false → 只按下（按住不放）；true → 只抬起。
+    /// </summary>
+    [JsonPropertyName("up")] public bool? Up { get; set; }
+
+    // ---- 远程命令（服务端会弹窗确认一次，之后永久信任） ----
+    [JsonPropertyName("id")] public string ExecId { get; set; }
+    [JsonPropertyName("cmd")] public string Command { get; set; }
+    [JsonPropertyName("secs")] public int? TimeoutSeconds { get; set; }
+
     private static readonly JsonSerializerOptions Opts = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -174,6 +193,38 @@ public sealed class ServerMessage
     [JsonPropertyName("remote")] public bool RemoteControl { get; set; }
     [JsonPropertyName("name")] public string MachineName { get; set; }
     [JsonPropertyName("msg")] public string Message { get; set; }
+
+    // ---- 远程命令结果 ----
+    [JsonPropertyName("id")] public string ExecId { get; set; }
+    [JsonPropertyName("state")] public string ExecState { get; set; }
+    [JsonPropertyName("code")] public int ExitCode { get; set; }
+    [JsonPropertyName("out")] public string Output { get; set; }
+    [JsonPropertyName("err")] public string OutputError { get; set; }
+
+    // ---- #31 #32 设备接入提示（t = "device"）----
+    // 字段名/含义和共享工程 src/Watching/Common/Protocol.cs 里的 ServerMessage 逐字一致。
+    // 全部可选：老服务端不发 → 这里是 null/0，不会误报；不认识 t 的客户端直接忽略这条消息。
+
+    /// <summary>"usbdrive"（U 盘 / 移动存储）/ "usbdevice"（USB 设备）。</summary>
+    [JsonPropertyName("dev")] public string DeviceKind { get; set; }
+
+    /// <summary>"arrived"（接入）/ "removed"（拔出）。</summary>
+    [JsonPropertyName("devt")] public string DeviceAction { get; set; }
+
+    /// <summary>设备名：USB 设备是友好名（拿不到时是 PnP 设备 ID），U 盘这里给卷标。</summary>
+    [JsonPropertyName("devn")] public string DeviceName { get; set; }
+
+    /// <summary>盘符，形如 "F:"（U 盘才有）。</summary>
+    [JsonPropertyName("devl")] public string DeviceLetter { get; set; }
+
+    /// <summary>卷标（U 盘才有，可能为空）。</summary>
+    [JsonPropertyName("devv")] public string DeviceLabel { get; set; }
+
+    /// <summary>总容量（字节，U 盘才有；null = 不知道）。</summary>
+    [JsonPropertyName("devs")] public long? DeviceTotal { get; set; }
+
+    /// <summary>可用空间（字节，U 盘才有；null = 不知道）。</summary>
+    [JsonPropertyName("devf")] public long? DeviceFree { get; set; }
 
     private static readonly JsonSerializerOptions Opts = new()
     {

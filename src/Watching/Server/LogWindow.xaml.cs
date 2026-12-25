@@ -24,16 +24,26 @@ public partial class LogWindow : Window
     }
 
     private void Refresh()
-    {
+    { using (Watching.Common.Trace.Enter("LogWindow.Refresh")) {
         try
         {
-            if (!File.Exists(Log.LogPath))
+            // #12：勾上「显示 debug.log」就看详细日志，否则看运行日志
+            string path = (DebugCheck != null && DebugCheck.IsChecked == true)
+                ? DebugMode.DebugPathOrNull()
+                : Log.LogPath;
+
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
             {
-                LogBox.Text = "（暂无日志）";
+                LogBox.Text = (DebugCheck != null && DebugCheck.IsChecked == true)
+                    ? "（没有 debug.log：服务端需要以 --debug 启动才会写详细日志）"
+                    : "（暂无日志）";
+                if (PathText != null) PathText.Text = path ?? "";
                 return;
             }
 
-            using var fs = new FileStream(Log.LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (PathText != null) PathText.Text = path;
+
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var sr = new StreamReader(fs);
             var text = sr.ReadToEnd();
 
@@ -43,25 +53,33 @@ public partial class LogWindow : Window
             if (LogBox.Text != text)
             {
                 LogBox.Text = text;
-                LogBox.ScrollToEnd();
+                LogBox.ScrollToEnd();      // 有变化就滚到最底部（用户要求）
             }
         }
         catch (Exception ex)
         {
             LogBox.Text = "读取日志失败：" + ex.Message;
         }
-    }
+    } }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e) => Refresh();
+    private void DebugCheck_Changed(object sender, RoutedEventArgs e)
+    { using (Watching.Common.Trace.Enter("LogWindow.DebugCheck_Changed")) {
+        LogBox.Text = "";      // 强制重读并滚到底
+        Refresh();
+    } }
+
+    private void Refresh_Click(object sender, RoutedEventArgs e) { using (Watching.Common.Trace.Enter("LogWindow.Refresh_Click")) { Refresh(); } }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
-    {
+    { using (Watching.Common.Trace.Enter("LogWindow.OpenFolder_Click")) {
         try
         {
             Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + Log.LogPath + "\"") { UseShellExecute = true });
         }
         catch { }
-    }
+    } }
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) { using (Watching.Common.Trace.Enter("LogWindow.Close_Click")) { Close(); } }
 }
+
+// TracePatch:done

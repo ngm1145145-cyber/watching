@@ -50,7 +50,7 @@ public partial class FullscreenWindow : Window
     }
 
     private void Restore()
-    {
+    { using (Watching.Common.Trace.Enter("FullscreenWindow.Restore")) {
         try
         {
             if (Host.Children.Contains(_view)) Host.Children.Remove(_view);
@@ -62,10 +62,10 @@ public partial class FullscreenWindow : Window
         {
             Common.Log.Error("退出全屏恢复失败", ex);
         }
-    }
+    } }
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
-    {
+    { using (Watching.Common.Trace.Enter("FullscreenWindow.Window_KeyDown")) {
         if (e.Key == Key.Escape || e.Key == Key.F11)
         {
             Close();
@@ -77,5 +77,7 @@ public partial class FullscreenWindow : Window
         {
             _view.ForwardKey(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
         }
-    }
+    } }
 }
+
+// TracePatch:done

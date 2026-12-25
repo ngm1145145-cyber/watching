@@ -21,11 +21,11 @@ public static class NetworkActivity
         public string Detail { get; init; }
 
         public override string ToString()
-        {
+        { using (Watching.Common.Trace.Enter("Entry.ToString")) {
             var text = $"{Time:MM-dd HH:mm:ss}  {Kind,-8} 来自 {Remote}";
             if (!string.IsNullOrEmpty(Detail)) text += "  " + Detail;
             return text;
-        }
+        } }
     }
 
     private const int MaxEntries = 40;
@@ -34,7 +34,7 @@ public static class NetworkActivity
 
     /// <summary>记录一条。同一个来源 3 秒内重复的同类事件只记第一次，避免刷屏。</summary>
     public static void Record(string kind, string remote, string detail = null)
-    {
+    { using (Watching.Common.Trace.Enter("Entry.Record")) {
         if (string.IsNullOrEmpty(remote)) remote = "?";
         try
         {
@@ -56,15 +56,15 @@ public static class NetworkActivity
         {
             // 诊断信息记不上不该影响主流程
         }
-    }
+    } }
 
     public static List<Entry> Recent(int max = 12)
-    {
+    { using (Watching.Common.Trace.Enter("Entry.Recent")) {
         lock (Gate)
         {
             return Items.Reverse().Take(max).ToList();
         }
-    }
+    } }
 
     public static bool HasAny
     {
@@ -84,8 +84,10 @@ public static class NetworkActivity
     }
 
     private static bool IsLocal(string ip)
-    {
+    { using (Watching.Common.Trace.Enter("Entry.IsLocal")) {
         if (string.IsNullOrEmpty(ip)) return true;
         return ip.StartsWith("127.") || ip == "::1" || ip.StartsWith("169.254.");
-    }
+    } }
 }
+
+// TracePatch:done

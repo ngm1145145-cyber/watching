@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 客户端专用程序：只有连接窗口，不含服务端托盘/抓屏代码。
+       build: dotnet publish src\Watching.Client\Watching.Client.csproj -c Release -r win-x64 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WatchingClient</AssemblyName>
+    <RootNamespace>Watching.ClientApp</RootNamespace>
+    <ApplicationManifest>..\Watching\app.manifest</ApplicationManifest>
+    <Platforms>AnyCPU</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>1.0.24</Version>
+    <Product>Watching 客户端</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Watching.Core\Watching.Core.csproj" />
+  </ItemGroup>
+
+  <!-- #35 捐赠作者（客户端半边）：5 张二维码**已经挪到 Watching.Core 里内嵌**
+       （见 src\Watching.Core\Watching.Core.csproj，逻辑名 Watching.Assets.donations.*）。
+       读图的界面代码 Desktop\DonateAssets.cs 也编在 Watching.Core，资源放同一个程序集最省事；
+       这里故意不再嵌一份 —— 同一个进程里两份 430KB 的图没意义，而且以前放在 exe 工程里时
+       一旦 EmbeddedResource 没生效，界面就整页「二维码不可用」。
+       DonateAssets 的查找顺序没变：先完整逻辑名，再后缀 donations.xxx.png 兜底。 -->
+
+  <ItemGroup Condition="Exists('..\Watching\Desktop\Assets\certs')">
+    <!-- #34 代码签名证书的**公钥**部分（watching-codesign.cer，绝不含私钥）。
+         构建脚本 build-split.ps1 在 publish 之前会把 %AppData%\Watching\certs\watching-codesign.cer
+         复制到 ..\Watching\Desktop\Assets\certs\，这里嵌进 exe 供 CertificateSetup 启动时读取：
+         程序自带公钥证书，换机器不用再单独找 .cer 文件。
+         目录/文件不存在时（干净检出的仓库）通配符匹配为空，构建照常，不会报错。 -->
+    <EmbeddedResource Include="..\Watching\Desktop\Assets\certs\*.cer">
+      <Link>Assets\certs\%(Filename)%(Extension)</Link>
+      <LogicalName>Watching.Assets.certs.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

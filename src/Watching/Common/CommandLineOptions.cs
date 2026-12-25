@@ -8,11 +8,19 @@ public sealed class CommandLineOptions
 {
     public bool Server { get; private set; }
     public string Host { get; private set; }
-    public int Port { get; private set; } = 8899;
+
+    /// <summary>命令行显式给的端口；0 = 没给（用配置文件/默认 8899，别覆盖 --config 里的端口）。</summary>
+    public int Port { get; private set; }
     public int Fps { get; private set; }
     public int Quality { get; private set; }
     public int MaxWidth { get; private set; }
     public bool Fullscreen { get; private set; }
+
+    /// <summary>启动后直接打开「录屏」标签页（--rec）：想直接看回放时不用先连实时画面。</summary>
+    public bool ShowRecordings { get; private set; }
+
+    /// <summary>启动后直接打开「声音」窗口（--sound）：连上就准备听麦克风。</summary>
+    public bool ShowSound { get; private set; }
 
     /// <summary>自定义配置文件路径（--config）。</summary>
     public string ConfigPath { get; private set; }
@@ -21,7 +29,7 @@ public sealed class CommandLineOptions
     public string Password { get; private set; }
 
     public static CommandLineOptions Parse(string[] args)
-    {
+    { using (Watching.Common.Trace.Enter("CommandLineOptions.Parse")) {
         var o = new CommandLineOptions();
         for (int i = 0; i < args.Length; i++)
         {
@@ -47,6 +55,16 @@ public sealed class CommandLineOptions
                 case "--fullscreen":
                 case "-f":
                     o.Fullscreen = true;
+                    break;
+
+                case "--rec":
+                case "--recordings":
+                    o.ShowRecordings = true;
+                    break;
+
+                case "--sound":
+                case "--audio":
+                    o.ShowSound = true;
                     break;
 
                 case "--config":
@@ -93,19 +111,19 @@ public sealed class CommandLineOptions
             }
         }
         return o;
-    }
+    } }
 
     private void ApplyHost(string value)
-    {
+    { using (Watching.Common.Trace.Enter("CommandLineOptions.ApplyHost")) {
         if (string.IsNullOrWhiteSpace(value)) return;
         var s = value.Trim();
         if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) s = s.Substring(7);
         if (s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) s = s.Substring(8);
         s = s.TrimEnd('/');
-        if (s.Contains('/')) s = s.Substring(0, s.IndexOf('/'));
+        if (s.IndexOf('/') >= 0) s = s.Substring(0, s.IndexOf('/'));
 
         int colon = s.LastIndexOf(':');
-        if (colon > 0 && int.TryParse(s.AsSpan(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var port))
+        if (colon > 0 && Compat.TryParseInt(s.AsSpan(colon + 1), out var port))
         {
             Host = s.Substring(0, colon);
             Port = port;
@@ -114,15 +132,17 @@ public sealed class CommandLineOptions
         {
             Host = s;
         }
-    }
+    } }
 
     private static bool LooksLikeAddress(string s)
-    {
+    { using (Watching.Common.Trace.Enter("CommandLineOptions.LooksLikeAddress")) {
         foreach (var c in s)
         {
             bool ok = char.IsDigit(c) || c == '.' || c == ':' || char.IsLetter(c) || c == '-';
             if (!ok) return false;
         }
-        return s.Length > 0 && s.Contains('.');
-    }
+        return s.Length > 0 && s.IndexOf('.') >= 0;
+    } }
 }
+
+// TracePatch:done

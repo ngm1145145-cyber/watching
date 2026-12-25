@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Win7 版客户端（.NET Framework 4.8，连接窗口 + 看画面 + 录屏回放）。
+    入口 Program.cs 直接链接现代版的那一份。
+    publish: dotnet publish src\Watching.Win7\Watching.Win7.Client\Watching.Win7.Client.csproj -c Release -o out
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>WatchingClientWin7</AssemblyName>
+    <RootNamespace>Watching.ClientApp</RootNamespace>
+    <ApplicationManifest>..\..\Watching\app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Version>1.0.24</Version>
+    <Product>Watching 客户端（Win7 版）</Product>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <AppConfig>app.config</AppConfig>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Watching.Client\Program.cs" Link="Program.cs" />
+    <ProjectReference Include="..\Watching.Win7.Core\Watching.Win7.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="app.config" />
+  </ItemGroup>
+
+  <!-- #35 捐赠作者（客户端半边）：5 张二维码**已经挪到 Watching.Win7.Core 里内嵌**
+       （见 src\Watching.Win7\Watching.Win7.Core\Watching.Win7.Core.csproj，和现代版同一份图、
+       同一个逻辑名 Watching.Assets.donations.*）。这里不再嵌第二份。 -->
+
+  <ItemGroup Condition="Exists('..\..\Watching\Desktop\Assets\certs')">
+    <!-- #34 代码签名证书的公钥部分：构建脚本（build-win7.ps1）在 publish 之前把它复制到
+         ..\..\Watching\Desktop\Assets\certs\，这里嵌进 exe；不存在时不嵌入、构建不报错。 -->
+    <EmbeddedResource Include="..\..\Watching\Desktop\Assets\certs\*.cer">
+      <Link>Assets\certs\%(Filename)%(Extension)</Link>
+      <LogicalName>Watching.Assets.certs.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

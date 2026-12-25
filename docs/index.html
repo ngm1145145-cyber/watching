@@ -210,7 +210,7 @@
       <a data-href="ghRepo">GitHub</a> ·
       <a data-href="giteeRepo">Gitee</a> ·
       <a data-href="gitcodeRepo">GitCode</a>
-      （源码三处一致，随便挑一个克隆即可）
+      （源码一致，随便挑一个克隆即可）
     </p>
     <div class="badges">
       <span class="badge">🪟 Windows 10 / 11</span>
@@ -287,7 +287,10 @@
           <li>双击画面进 / 出沉浸式全屏</li>
           <li>双指捏合缩放、单指拖动平移</li>
           <li>开启控制后：点按 = 左键、长按 = 右键、双指上下滑 = 滚轮</li>
-          <li>记住地址，下次直接连</li>
+          <li>顶栏 3 秒不动自动淡出，只留右下角小圆点，点一下回来</li>
+          <li>旋转三态：跟随系统 / 锁竖屏 / 锁横屏（记住选择）</li>
+          <li>多台服务端收藏，点一下自动填好 IP、端口、密码</li>
+          <li>录屏回放：服务端录的 MJPEG 直接在手机上逐帧播放、随便拖</li>
           <li>退到后台自动断开省电，回来自动重连</li>
           <li>支持 <code>adb install</code>，不用应用商店</li>
         </ul>
@@ -338,8 +341,28 @@
       <div class="card"><div class="ic">🚀</div><h3>开机自启</h3><p>写入当前用户启动项，无需管理员权限；开机静默待命，手机随时连。</p></div>
       <div class="card"><div class="ic">📋</div><h3>日志与诊断</h3><p>界面里可直接看运行日志；附带网络诊断脚本，一键排查 IP、端口、防火墙问题。</p></div>
       <div class="card"><div class="ic">🧱</div><h3>零第三方依赖</h3><p>HTTP 服务器、WebSocket（RFC6455）、抓屏编码全部自己实现，没有任何 NuGet 包。</p></div>
-      <div class="card"><div class="ic">🔐</div><h3>密码怎么存</h3><p>设置密码用 PBKDF2-SHA256（12 万次迭代 + 随机盐）存哈希，恒定时间比较，不保存明文。</p></div>
+      <div class="card"><div class="ic">🔐</div><h3>密码怎么存</h3><p>设置密码用 PBKDF2-SHA256（60 万次迭代 + 随机盐）存哈希，恒定时间比较，不保存明文。</p></div>
       <div class="card"><div class="ic">🛡️</div><h3>默认只读</h3><p>装好就是「只能看」。想被操作必须被看的那台电脑自己打开开关 —— 安全默认值。</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 1.0.13 → 1.0.24 新功能 ================= -->
+<section id="new">
+  <div class="wrap">
+    <h2>最近更新（1.0.13 → 1.0.24）</h2>
+    <p class="lead">这一版加了录屏、系统声音、文件管理、任务/窗口管理器、HTTPS、日志诊断和在线升级。</p>
+
+    <div class="grid g3">
+      <div class="card"><div class="ic">🎬</div><h3>自动录屏 + MP4</h3><p>MJPEG 循环录屏（分段可调、默认 10GB），可选同时录 MP4（H.264/AAC，需 ffmpeg，包内自带）。</p></div>
+      <div class="card"><div class="ic">🗂️</div><h3>多录屏文件夹</h3><p>主 + 多个备用，各自容量上限；主满切备用，全满按「主 → 备用 1 → 备用 2 → 回主」顺序覆盖最旧的段。</p></div>
+      <div class="card"><div class="ic">🔊</div><h3>系统声音</h3><p>WASAPI 回环采集「这台电脑正在播放的声音」，与麦克风混音后同时进实时流和录屏。</p></div>
+      <div class="card"><div class="ic">📂</div><h3>远程文件管理</h3><p>浏览磁盘、预览图片/文本、下载；双击程序可「运行并永久信任」，并记住历史程序。</p></div>
+      <div class="card"><div class="ic">📋</div><h3>任务管理器 / 窗口管理器</h3><p>看进程 / 窗口列表；结束进程、置顶、移动、关闭。危险操作二次确认。</p></div>
+      <div class="card"><div class="ic">🛡️</div><h3>HTTPS + 防爆破</h3><p>自签 CA + TLS 证书（默认开，失败自动降 HTTP）；握手期密码校验 + 按 IP 递增冷却 + PBKDF2 60 万次。</p></div>
+      <div class="card"><div class="ic">📝</div><h3>超详细访问日志</h3><p>谁点了哪、输了什么字、访问了哪个文件/窗口/进程，逐条落盘；<code>--debug</code> 还能看函数级日志。</p></div>
+      <div class="card"><div class="ic">⬆️</div><h3>在线升级</h3><p>自动检查 gitee 最新 Release 并下载；按「自包含 / 框架版」分流认领 <code>.7z</code> 或 <code>.zip</code>。</p></div>
+      <div class="card"><div class="ic">⌨️</div><h3>远程键盘 / 安卓手势</h3><p>虚拟键盘修复；安卓手势重做：单击/双击/长按拖动/长按松开=右键、三指滚动。</p></div>
     </div>
   </div>
 </section>
@@ -349,6 +372,13 @@
   <div class="wrap">
     <h2>实际用起来是这样</h2>
     <p class="lead">没有花哨的东西，就是「输入 IP → 看到那台电脑的桌面」。</p>
+
+    <!-- 实机画面占位（待审核后放入）：把截图放进 docs/media/ 再替换下面这行 -->
+    <div class="card" style="text-align:center; padding:22px">
+      <div class="ic" style="margin:0 auto">📷</div>
+      <h3>实机画面</h3>
+      <p class="muted">实机截图与演示正在整理，审核后放到这里。</p>
+    </div>
 
     <div class="grid g2">
       <div class="card">
@@ -410,7 +440,7 @@
 
       <div class="step">
         <div class="h"><span class="num"></span><b>在 B（手机）上看</b></div>
-        <p class="muted" style="margin:0 0 10px">装 APK（<code>WatchingMobile-1.0.12.apk</code>），App 里填 A 的 IP；懒得装就用浏览器打开：</p>
+        <p class="muted" style="margin:0 0 10px">装 APK（<code>WatchingMobile-1.0.24.apk</code>），App 里填 A 的 IP；懒得装就用浏览器打开：</p>
         <pre><code>http://192.168.1.8:8899/</code></pre>
         <div class="copybar"><button class="copybtn" data-copy="http://192.168.1.8:8899/">复制</button>
           <span class="kbd-hint">不知道 A 的 IP？托盘图标右键，菜单里直接列出来了</span></div>
@@ -556,7 +586,7 @@ powershell -ExecutionPolicy Bypass -File .\build-apk.ps1 `
     -SdkDir "D:\android-sdk" -JdkDir "C:\jdk-17"
 
 # 安装到手机
-adb install -r dist\apk\WatchingMobile-1.0.12.apk</code></pre>
+adb install -r dist\apk\WatchingMobile-1.0.24.apk</code></pre>
       </div>
     </div>
   </div>
@@ -604,6 +634,7 @@ adb install -r dist\apk\WatchingMobile-1.0.12.apk</code></pre>
     ghReleases: GH + "/releases/latest",
     giteeRepo: GITEE,
     giteeReleases: GITEE + "/releases",
+
     gitcodeRepo: GITCODE,
     giteeClone: GITEE + ".git",
     gitcodeClone: GITCODE + ".git"

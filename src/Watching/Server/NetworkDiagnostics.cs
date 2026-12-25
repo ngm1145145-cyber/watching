@@ -37,7 +37,7 @@ public sealed class NetworkDiagnostics
     public bool AnyUsableAdapter { get; private set; }
 
     public static NetworkDiagnostics Run()
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.Run")) {
         var d = new NetworkDiagnostics();
         d.FillAdapters();
         d.TcpRuleExists = FirewallHelper.RuleExists(FirewallHelper.TcpRuleName);
@@ -45,7 +45,7 @@ public sealed class NetworkDiagnostics
         d.PrimaryIp = d.BestAddresses().Select(a => a.Ip).FirstOrDefault();
         d.AnyUsableAdapter = d.Adapters.Any(a => a.LooksUsable);
         return d;
-    }
+    } }
 
     /// <summary>
     /// 按「哪个地址最可能连得上」排序。多网卡机器（比如又插网线又连 WiFi、
@@ -57,17 +57,17 @@ public sealed class NetworkDiagnostics
     ///   4. 虚拟机网卡（最后才列）
     /// </summary>
     public List<NetworkAdapterInfo> BestAddresses()
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.BestAddresses")) {
         return Adapters
             .OrderByDescending(a => a.IsPreferred)
             .ThenByDescending(a => a.LooksUsable)
             .ThenByDescending(a => a.HasGateway)
             .ThenByDescending(a => !a.LooksVirtual)
             .ToList();
-    }
+    } }
 
     private void FillAdapters()
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.FillAdapters")) {
         try
         {
             var preferred = PreferredOutboundIp();
@@ -114,14 +114,14 @@ public sealed class NetworkDiagnostics
         {
             Log.Error("枚举网卡失败", ex);
         }
-    }
+    } }
 
     /// <summary>
     /// 问一下系统：如果要往公网发包，会用本机哪个 IP？
     /// 这是「哪块网卡是主网卡」最可靠的判断，而且 UDP connect 不会真的发数据。
     /// </summary>
     private static IPAddress PreferredOutboundIp()
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.PreferredOutboundIp")) {
         try
         {
             using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -131,19 +131,19 @@ public sealed class NetworkDiagnostics
         }
         catch { }
         return null;
-    }
+    } }
 
     private static bool LooksLikeVirtual(string text)
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.LooksLikeVirtual")) {
         var t = text.ToLowerInvariant();
         return t.Contains("virtualbox") || t.Contains("vmware") || t.Contains("hyper-v") ||
                t.Contains("vethernet") || t.Contains("virtual") || t.Contains("loopback") ||
                t.Contains("tap-") || t.Contains("tun") || t.Contains("wsl");
-    }
+    } }
 
     /// <summary>一句话结论，直接显示给用户。</summary>
     public string Summary()
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.Summary")) {
         if (!AnyUsableAdapter)
             return "没有检测到可用的局域网网卡（可能没连 WiFi / 网线）";
 
@@ -154,7 +154,7 @@ public sealed class NetworkDiagnostics
             return "TCP 已放行，但 UDP 未放行：能连，但客户端的「自动发现」搜不到本机";
 
         return "网络正常：已放行，客户端可以通过 IP 或自动发现连接";
-    }
+    } }
 
     public bool NeedsFix => !TcpRuleExists || !UdpRuleExists;
 
@@ -162,7 +162,7 @@ public sealed class NetworkDiagnostics
     /// 尝试从本机用指定 IP 连一下自己（验证监听与端口占用；不经过防火墙）。
     /// </summary>
     public static bool TestLocalConnect(string ip, int port, out string error)
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.TestLocalConnect")) {
         error = null;
         try
         {
@@ -180,7 +180,7 @@ public sealed class NetworkDiagnostics
             error = ex.Message;
             return false;
         }
-    }
+    } }
 
     /// <summary>
     /// 列出提示用的地址（推荐的在最前面）。
@@ -188,7 +188,7 @@ public sealed class NetworkDiagnostics
     /// 免得用户照着填然后连不上；一块可用网卡都没有时才全部列出。
     /// </summary>
     public List<string> Urls(int port)
-    {
+    { using (Watching.Common.Trace.Enter("NetworkDiagnostics.Urls")) {
         var ordered = BestAddresses();
         var usable = ordered.Where(a => a.LooksUsable).ToList();
         if (usable.Count == 0) usable = ordered;
@@ -196,5 +196,7 @@ public sealed class NetworkDiagnostics
         var list = usable.Select(a => $"http://{a.Ip}:{port}/").ToList();
         if (list.Count == 0) list.Add($"http://127.0.0.1:{port}/");
         return list.Distinct().ToList();
-    }
+    } }
 }
+
+// TracePatch:done

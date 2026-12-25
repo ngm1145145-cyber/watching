@@ -42,7 +42,7 @@ public sealed class ScreenEncoder : IDisposable
     public Bitmap LastFrameBitmap { get; private set; }
 
     public static ImageCodecInfo FindJpegCodec()
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.FindJpegCodec")) {
         try
         {
             foreach (var codec in ImageCodecInfo.GetImageEncoders())
@@ -52,11 +52,11 @@ public sealed class ScreenEncoder : IDisposable
         }
         catch { }
         return null;
-    }
+    } }
 
     public void SetQuality(int quality)
-    {
-        int q = Math.Clamp(quality, 20, 95);
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.SetQuality")) {
+        int q = Compat.Clamp(quality, 20, 95);
 
         // 必须和 Capture 用同一把锁：_encoderParams 会直接交给 GDI+ 的 Save 使用，
         // 抓屏线程正在编码时从别的线程改它，会编出错误画质甚至抛 ExternalException。
@@ -69,16 +69,16 @@ public sealed class ScreenEncoder : IDisposable
             _encoderParams.Param[0] = new EncoderParameter(Encoder.Quality, (long)q);
             try { old?.Dispose(); } catch { }
         }
-    }
+    } }
 
     public static Rectangle VirtualScreenBounds()
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.VirtualScreenBounds")) {
         return new Rectangle(
             User32.GetSystemMetrics(User32.SM_XVIRTUALSCREEN),
             User32.GetSystemMetrics(User32.SM_YVIRTUALSCREEN),
             Math.Max(1, User32.GetSystemMetrics(User32.SM_CXVIRTUALSCREEN)),
             Math.Max(1, User32.GetSystemMetrics(User32.SM_CYVIRTUALSCREEN)));
-    }
+    } }
 
     /// <summary>
     /// 抓取一帧并编码成 JPEG。
@@ -93,21 +93,21 @@ public sealed class ScreenEncoder : IDisposable
     /// （1366×768 上「抓屏+编码」约 84ms，编码是其中主要部分），白白吃掉一个核。
     /// </param>
     public byte[] Capture(Rectangle crop, int maxWidth, out int outW, out int outH, bool encodeJpeg = false)
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.Capture")) {
         lock (_captureGate)
         {
             _encodeThisFrame = encodeJpeg;
             try { return CaptureLocked(crop, maxWidth, out outW, out outH); }
             finally { _encodeThisFrame = false; }
         }
-    }
+    } }
 
     private bool _encodeThisFrame;
 
     private readonly object _captureGate = new();
 
     private byte[] CaptureLocked(Rectangle crop, int maxWidth, out int outW, out int outH)
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.CaptureLocked")) {
         var vs = VirtualScreenBounds();
         if (crop.IsEmpty || crop.Width <= 0 || crop.Height <= 0)
         {
@@ -156,23 +156,23 @@ public sealed class ScreenEncoder : IDisposable
         LastFrameBitmap = _outBmp;
         LastJpeg = _encodeThisFrame ? Encode(_outBmp, targetW, targetH) : null;
         return LastJpeg;
-    }
+    } }
 
     /// <summary>最近一次「顺便编码」出来的整帧 JPEG（没编就是 null）。</summary>
     public byte[] LastJpeg { get; private set; }
 
     private byte[] Encode(Bitmap bmp, int w, int h)
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.Encode")) {
         using var ms = new MemoryStream(Math.Max(65536, w * h / 8));
         if (_jpegCodec != null)
             bmp.Save(ms, _jpegCodec, _encoderParams);
         else
             bmp.Save(ms, ImageFormat.Jpeg);
         return ms.ToArray();
-    }
+    } }
 
     private void EnsureFullBuffer(Rectangle vs)
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.EnsureFullBuffer")) {
         if (_fullBmp != null && _fullW == vs.Width && _fullH == vs.Height) return;
 
         _fullGfx?.Dispose();
@@ -186,7 +186,7 @@ public sealed class ScreenEncoder : IDisposable
         _fullGfx.CompositingMode = CompositingMode.SourceCopy;
         _outW = -1;
         _outH = -1;
-    }
+    } }
 
     /// <summary>
     /// 把鼠标光标画到输出位图上。
@@ -196,7 +196,7 @@ public sealed class ScreenEncoder : IDisposable
     /// 画在「缩放后」的位图上，并按比例换算坐标。
     /// </summary>
     private void DrawCursor(Bitmap target, Rectangle crop, int targetW, int targetH)
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.DrawCursor")) {
         if (!_drawCursor) return;
         if (targetW <= 0 || targetH <= 0 || crop.Width <= 0 || crop.Height <= 0) return;
 
@@ -238,7 +238,7 @@ public sealed class ScreenEncoder : IDisposable
         {
             g.ReleaseHdc(hdc);
         }
-    }
+    } }
 
     /// <summary>是否把鼠标光标画进画面（默认开）。</summary>
     public bool DrawCursorEnabled
@@ -250,7 +250,7 @@ public sealed class ScreenEncoder : IDisposable
     private bool _drawCursor = true;
 
     private void EnsureOutputBuffer(int w, int h, bool canReuseFull)
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.EnsureOutputBuffer")) {
         bool fullIsUsable = canReuseFull && _fullBmp.Width == w && _fullBmp.Height == h;
         _outIsFull = fullIsUsable;
         if (fullIsUsable) { _outW = w; _outH = h; return; }
@@ -267,14 +267,16 @@ public sealed class ScreenEncoder : IDisposable
         _outGfx.CompositingMode = CompositingMode.SourceCopy;
         _outGfx.InterpolationMode = InterpolationMode.Bilinear;
         _outGfx.PixelOffsetMode = PixelOffsetMode.HighSpeed;
-    }
+    } }
 
     public void Dispose()
-    {
+    { using (Watching.Common.Trace.Enter("ScreenEncoder.Dispose")) {
         try { _fullGfx?.Dispose(); } catch { }
         try { _fullBmp?.Dispose(); } catch { }
         try { _outGfx?.Dispose(); } catch { }
         try { _outBmp?.Dispose(); } catch { }
         try { _encoderParams?.Dispose(); } catch { }
-    }
+    } }
 }
+
+// TracePatch:done
