@@ -47,6 +47,11 @@ public sealed class UpdateDialog
     private ProgressBar _bar;
     private Button _downloadButton;
 
+    /// <summary>更新源 3 个小按钮（Gitee / GitHub / 自动），跟 _sourceKeys 对齐。</summary>
+    private System.Collections.Generic.List<Button> _sourceButtons;
+    private readonly string[] _sourceKeys = { UpdateChecker.SourceGitee, UpdateChecker.SourceGithub, UpdateChecker.SourceAuto };
+    private string _source = UpdateChecker.SourceGitee;
+
     private UpdateCheck _check;
     private CancellationTokenSource _cts;
     private ApkDownload _download;
@@ -56,6 +61,12 @@ public sealed class UpdateDialog
     public UpdateDialog(MainActivity activity)
     {
         _activity = activity;
+        try
+        {
+            var prefs = _activity.GetSharedPreferences("watching", Android.Content.FileCreationMode.Private);
+            _source = UpdateChecker.NormalizeSource(prefs.GetString(UpdateChecker.SourcePrefKey, UpdateChecker.SourceGitee));
+        }
+        catch { _source = UpdateChecker.SourceGitee; }
     }
 
     // ---------------- 显示 ----------------
@@ -102,6 +113,29 @@ public sealed class UpdateDialog
         _versionText.SetTextColor(Color.ParseColor(ColorDim));
         _versionText.SetPadding(0, Dp(6), 0, 0);
         root.AddView(_versionText);
+
+        // 更新源：Gitee / GitHub / 自动（三家小按钮，选中高亮；换源立即重查）
+        var srcRow = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
+        srcRow.SetPadding(0, Dp(8), 0, 0);
+
+        var srcLabel = new TextView(_activity) { Text = "更新源 " };
+        srcLabel.SetTextSize(Android.Util.ComplexUnitType.Sp, 12f);
+        srcLabel.SetTextColor(Color.ParseColor(ColorDim));
+        srcRow.AddView(srcLabel);
+
+        _sourceButtons = new System.Collections.Generic.List<Button>();
+        void AddSourceButton(string text, string key)
+        {
+            var b = MakeSourceButton(text, key);
+            b.Click += (_, _) => { SetSource(key); };
+            _sourceButtons.Add(b);
+            srcRow.AddView(b);
+        }
+        AddSourceButton("Gitee", UpdateChecker.SourceGitee);
+        AddSourceButton("GitHub", UpdateChecker.SourceGithub);
+        AddSourceButton("自动", UpdateChecker.SourceAuto);
+        root.AddView(srcRow);
+        RefreshSourceButtons();
 
         _statusText = new TextView(_activity) { Text = "正在查询 gitee 上的最新版本…" };
         _statusText.SetTextSize(Android.Util.ComplexUnitType.Sp, 14f);
@@ -196,6 +230,54 @@ public sealed class UpdateDialog
     }
 
     private int Dp(float value) => (int)(value * _activity.Resources.DisplayMetrics.Density + 0.5f);
+
+    private Button MakeSourceButton(string text, string key)
+    {
+        var b = new Button(_activity) { Text = text };
+        b.SetAllCaps(false);
+        b.SetTextSize(Android.Util.ComplexUnitType.Sp, 12f);
+        b.SetMinWidth(Dp(56));
+        b.SetMinHeight(Dp(28));
+        b.SetPadding(Dp(8), 0, Dp(8), 0);
+        return b;
+    }
+
+    private void RefreshSourceButtons()
+    {
+        try
+        {
+            _source = UpdateChecker.NormalizeSource(_source);
+            for (int i = 0; i < _sourceKeys.Length && i < _sourceButtons.Count; i++)
+            {
+                var b = _sourceButtons[i];
+                bool on = string.Equals(_sourceKeys[i], _source, StringComparison.OrdinalIgnoreCase);
+                b.SetTextColor(Color.ParseColor(on ? "#FFFFFF" : ColorDim));
+                var shape = new GradientDrawable();
+                shape.SetShape(ShapeType.Rectangle);
+                shape.SetCornerRadius(Dp(4));
+                shape.SetColor(Color.ParseColor(on ? ColorAccent : ColorPanelHi));
+                b.Background = shape;
+            }
+        }
+        catch { }
+    }
+
+    private void SetSource(string key)
+    {
+        try
+        {
+            _source = UpdateChecker.NormalizeSource(key);
+            RefreshSourceButtons();
+
+            // 存到 SharedPreferences（MainActivity 的 PrefsName = "watching"），下次自动检查也按这个源
+            var prefs = _activity.GetSharedPreferences("watching", Android.Content.FileCreationMode.Private);
+            prefs.Edit().PutString(UpdateChecker.SourcePrefKey, _source).Apply();
+
+            if (_closed) return;
+            _ = StartCheckAsync();     // 换源后立即重查
+        }
+        catch (Exception ex) { Log.Warn(Tag, "切换更新源失败: " + ex.Message); }
+    }
 
     /// <summary>关掉对话框（下载中会顺手取消）。</summary>
     public void Close()

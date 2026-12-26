@@ -38,7 +38,43 @@ public partial class UpdateWindow : Window
         _known = known;
         Loaded += OnLoaded;
         Closed += OnClosed;
+
+        // 初始选中当前设置里的更新源（不引发一次检查：Checked 事件在 Loaded 之后才接）
+        try
+        {
+            string src = UpdateChecker.NormalizeSource(AppConfig.Load().UpdateSource);
+            _suppressSourceChange = true;
+            foreach (System.Windows.Controls.ComboBoxItem it in SourceBox.Items)
+            {
+                if (string.Equals(it.Tag as string, src, StringComparison.OrdinalIgnoreCase))
+                { SourceBox.SelectedItem = it; break; }
+            }
+            _suppressSourceChange = false;
+        }
+        catch { }
     }
+
+    /// <summary>正在按配置回填下拉框时，不要触发「改源→重查」。</summary>
+    private bool _suppressSourceChange;
+
+    private void Source_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    { using (Watching.Common.Trace.Enter("UpdateWindow.Source_Changed")) {
+        if (_suppressSourceChange) return;
+        try
+        {
+            var item = SourceBox.SelectedItem as System.Windows.Controls.ComboBoxItem;
+            string src = item == null ? null : (item.Tag as string);
+            if (string.IsNullOrEmpty(src)) return;
+
+            var cfg = AppConfig.Load();
+            cfg.UpdateSource = UpdateChecker.NormalizeSource(src);
+            cfg.Save();
+
+            // 换源后立即重查
+            _ = CheckAsync();
+        }
+        catch (Exception ex) { Log.Error("切换更新源失败", ex); }
+    } }
 
     /// <summary>
     /// 打开窗口（<paramref name="owner"/> 可以是 null：服务端托盘没有主窗口）。
@@ -102,7 +138,11 @@ public partial class UpdateWindow : Window
     { using (Watching.Common.Trace.Enter("UpdateWindow.CheckAsync")) {
         TitleText.Text = "正在检查更新…";
         VersionText.Text = $"本地版本 {UpdateChecker.LocalVersion}　·　当前平台 {UpdateChecker.PlatformName}";
-        SetStatus("正在查询 gitee 上的最新版本…", null);
+        string srcNow = "gitee";
+        try { srcNow = UpdateChecker.NormalizeSource(AppConfig.Load().UpdateSource); } catch { }
+        SetStatus(srcNow == "github" ? "正在查询 GitHub 上的最新版本…"
+                 : srcNow == "auto" ? "正在查询 Gitee / GitHub 上的最新版本…"
+                 : "正在查询 gitee 上的最新版本…", null);
         DownloadButton.Visibility = Visibility.Collapsed;
         OpenFolderButton.Visibility = Visibility.Collapsed;
         NotesBox.Visibility = Visibility.Collapsed;
@@ -168,7 +208,7 @@ public partial class UpdateWindow : Window
         if (result.Asset == null)
         {
             SetStatus($"线上最新是 {result.LatestVersion}，但这个版本没有提供当前平台的包（{UpdateChecker.PlatformName}）。\n" +
-                      "可以去 gitee 的 Release 页面手动下载。", false);
+                      "可以去 " + (string.IsNullOrEmpty(result.SourceLabel) ? "gitee" : result.SourceLabel) + " 的 Release 页面手动下载。", false);
             return;
         }
 

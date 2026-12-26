@@ -139,7 +139,7 @@ flowchart LR
 | 🔐 **HTTPS** | 自签 CA + TLS 证书，默认开启，失败自动降级 HTTP（安卓仍 HTTP） |
 | 🛡️ **访问密码加固** | 握手期 HMAC 头校验、按 IP 递增冷却防爆破、PBKDF2 60 万次迭代 |
 | 📝 **超详细访问日志** | 谁在什么时候点了什么、输了什么字，逐条落盘 |
-| ⬆️ **在线升级** | 自动检查 gitee 最新 Release 并下载（zip / 7z 按版本分流） |
+| ⬆️ **在线升级** | 自动检查最新 Release 并下载（gitee / GitHub 可选，zip / 7z 按版本分流） |
 | 🔑 两级密码 | ①进设置要密码（PBKDF2 哈希存储）②客户端连接可选访问密码 |
 | 🖱️ 远程控制 | 默认关闭；开启后支持鼠标移动/点击/滚轮与键盘输入 |
 | 🚀 开机自启 | 一键写入当前用户启动项，开机静默待命（静默提权） |
@@ -215,7 +215,7 @@ flowchart LR
 
 ### 在线升级
 
-- 自动检查 gitee 最新 Release，游戏化提示，下载进度
+- 自动检查最新 Release（gitee / GitHub / 自动 可选），下载进度
 - 按「自包含/框架版」分流认领资产（`.7z` 或 `.zip`）
 
 ### 日志与诊断
@@ -455,7 +455,10 @@ WatchingClient.exe --connect 192.168.1.8:8899 --password 1234
 
 ## 在线升级
 
-- 检查 gitee 最新 Release（`/releases/latest`），有新版 → 托盘/客户端提示
+- 检查最新 Release（`/releases/latest`），有新版 → 托盘/客户端提示
+- **更新源可选**：gitee（默认）/ GitHub / 自动（两家都查，取版本号更高的）
+  - 在「检查更新」窗口里切换「更新源」下拉，或改 config 的 `UpdateSource`
+  - 安卓在检查更新对话框里也有 Gitee / GitHub / 自动 三个按钮
 - 点「检查更新…」→ 显示更新说明、下载进度 → 下载到 `%AppData%\Watching\updates\`
 - **按版本分流认领资产**：自包含版 → `-selfcontained.7z` / `.zip`；框架版 → `-framework.zip`
 - 安卓：下载 APK 后交系统安装器

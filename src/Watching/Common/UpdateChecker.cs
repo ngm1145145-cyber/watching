@@ -102,6 +102,15 @@ public sealed class UpdateResult
     /// <summary>有新版本、但这个 Release 里没有当前平台的包。</summary>
     public bool NoPackageForPlatform => Ok && HasUpdate && Asset == null;
 
+    /// <summary>这次结果来自哪个源（gitee / github；auto 模式下就是实际命中那家）。</summary>
+    public string Source { get; set; }
+
+    /// <summary>源的中文名（界面里显示）。</summary>
+    [JsonIgnore]
+    public string SourceLabel => Source == SourceGithubName ? "GitHub" : (Source == SourceGiteeName ? "Gitee" : (Source ?? ""));
+    private const string SourceGithubName = "github";
+    private const string SourceGiteeName = "gitee";
+
     /// <summary>一句给托盘气泡 / 标题用的话。</summary>
     [JsonIgnore]
     public string Summary =>
@@ -239,20 +248,49 @@ public sealed class UpdateState
 /// </summary>
 public static class UpdateChecker
 {
-    /// <summary>gitee 仓库（升级只看 gitee；gitcode 是镜像，不用）。</summary>
+    /// <summary>gitee 仓库（升级默认源）。</summary>
     public const string RepoOwner = "ngm1145145-cyber";
 
-    /// <summary>仓库名。</summary>
+    /// <summary>仓库名（两家的 owner/name 一样）。</summary>
     public const string RepoName = "watching";
 
-    /// <summary>最新 Release 的 API。</summary>
+    /// <summary>GitHub 的 owner（和 gitee 同名）。</summary>
+    public const string GithubRepoOwner = "ngm1145145-cyber";
+
+    /// <summary>最新 Release 的 API（gitee）。</summary>
     public const string LatestApiUrl =
         "https://gitee.com/api/v5/repos/" + RepoOwner + "/" + RepoName + "/releases/latest";
 
-    /// <summary>Release 列表的 API（latest 挂了或返回空时退化用它）。</summary>
+    /// <summary>Release 列表的 API（gitee；latest 挂了或返回空时退化用它）。</summary>
     public const string ReleasesApiUrl =
         "https://gitee.com/api/v5/repos/" + RepoOwner + "/" + RepoName +
         "/releases?per_page=100&direction=desc";
+
+    /// <summary>最新 Release 的 API（GitHub）。</summary>
+    public const string GithubLatestApiUrl =
+        "https://api.github.com/repos/" + GithubRepoOwner + "/" + RepoName + "/releases/latest";
+
+    /// <summary>Release 列表的 API（GitHub）。</summary>
+    public const string GithubReleasesApiUrl =
+        "https://api.github.com/repos/" + GithubRepoOwner + "/" + RepoName + "/releases?per_page=100";
+
+    /// <summary>更新源常量：gitee（默认）/ github / auto（两家都查，取版本号高的）。</summary>
+    public const string SourceGitee = "gitee";
+    public const string SourceGithub = "github";
+    public const string SourceAuto = "auto";
+
+    /// <summary>把配置里的 UpdateSource 规整成合法值（不合法回退 gitee）。</summary>
+    public static string NormalizeSource(string value)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(value)) return SourceGitee;
+            var v = value.Trim().ToLowerInvariant();
+            if (v == SourceGithub || v == SourceAuto || v == SourceGitee) return v;
+        }
+        catch { }
+        return SourceGitee;
+    }
 
     /// <summary>检查更新的网络超时：5 秒，超时就当失败（不阻塞界面）。</summary>
     public static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(5);
@@ -509,32 +547,57 @@ public static class UpdateChecker
     // ---------------- 检查 ----------------
 
     /// <summary>
-    /// 查 gitee 上最新的 Release 并和本地版本比。
+    /// 按 AppConfig.UpdateSource 选源查最新 Release 并和本地版本比。
+    /// 源：gitee（默认）/ github / auto（两家都查，取版本号更高的那个）。
     /// **不会抛异常**：任何失败都变成 <see cref="UpdateResult.Ok"/>=false + 一句人话。
     /// </summary>
     public static async Task<UpdateResult> CheckAsync(CancellationToken ct = default(CancellationToken))
     { using (Watching.Common.Trace.Enter("UpdateAsset.CheckAsync")) {
-        var result = new UpdateResult { Ok = false, LocalVersion = LocalVersion };
+        string source = SourceGitee;
+        try { source = NormalizeSource(AppConfig.Load().UpdateSource); } catch { }
+
+        if (source == SourceGithub) return await CheckFromSourceAsync(SourceGithub, ct).ConfigureAwait(false);
+        if (source == SourceAuto)
+        {
+            // 两家都查，取版本号高的那个；一家失败就用另一家
+            var a = await CheckFromSourceAsync(SourceGitee, ct).ConfigureAwait(false);
+            var b = await CheckFromSourceAsync(SourceGithub, ct).ConfigureAwait(false);
+            if (!b.Ok) return a;
+            if (!a.Ok) return b;
+            if (CompareVersions(b.LatestVersion, a.LatestVersion) > 0) return b;
+            return a;
+        }
+        return await CheckFromSourceAsync(SourceGitee, ct).ConfigureAwait(false);
+    } }
+
+    /// <summary>查某个源（gitee 或 github）的最新 Release 并和本地版本比。</summary>
+    public static async Task<UpdateResult> CheckFromSourceAsync(string source, CancellationToken ct = default(CancellationToken))
+    { using (Watching.Common.Trace.Enter("UpdateAsset.CheckFromSourceAsync")) {
+        source = source == SourceGithub ? SourceGithub : SourceGitee;
+        var result = new UpdateResult { Ok = false, LocalVersion = LocalVersion, Source = source };
 
         try
         {
             UpdateRelease release = null;
+            string latestUrl = source == SourceGithub ? GithubLatestApiUrl : LatestApiUrl;
+            string listUrl = source == SourceGithub ? GithubReleasesApiUrl : ReleasesApiUrl;
+            string label = source == SourceGithub ? "GitHub" : "gitee";
 
             // 1) 首选 releases/latest
-            var json = await GetJsonAsync(LatestApiUrl, ct).ConfigureAwait(false);
+            var json = await GetJsonAsync(latestUrl, ct, source).ConfigureAwait(false);
             release = ParseSingle(json);
 
-            // 2) 退化：拉列表，自己挑版本号最大的那个（gitee 的列表顺序不一定可靠，比一次更稳）
+            // 2) 退化：拉列表，自己挑版本号最大的那个（列表顺序不一定可靠，比一次更稳）
             if (release == null || string.IsNullOrEmpty(release.TagName))
             {
-                Log.Write("检查更新：releases/latest 没有可用数据，改用 releases 列表");
-                json = await GetJsonAsync(ReleasesApiUrl, ct).ConfigureAwait(false);
+                Log.Write("检查更新：" + label + " 的 releases/latest 没有可用数据，改用 releases 列表");
+                json = await GetJsonAsync(listUrl, ct, source).ConfigureAwait(false);
                 release = PickNewest(ParseList(json));
             }
 
             if (release == null || string.IsNullOrWhiteSpace(release.TagName))
             {
-                Log.Write("检查更新：gitee 上没有找到可用的 Release（可能还没发版）");
+                Log.Write("检查更新：" + label + " 上没有找到可用的 Release（可能还没发版）");
                 result.Error = "检查更新失败，稍后再试";
                 return result;
             }
@@ -545,7 +608,7 @@ public static class UpdateChecker
             result.HasUpdate = IsNewer(release.TagName, result.LocalVersion);
             result.Asset = PickAsset(release);
 
-            Log.Write($"检查更新：本地 {result.LocalVersion}，线上 {release.TagName}，" +
+            Log.Write($"检查更新（{label}）：本地 {result.LocalVersion}，线上 {release.TagName}，" +
                       (result.HasUpdate ? "有新版本" : "已是最新") + "，" +
                       (result.Asset != null ? "匹配到 " + result.Asset.Name : "没有当前平台的包"));
             return result;
@@ -560,14 +623,14 @@ public static class UpdateChecker
         {
             // 网络不通 / 限流 / JSON 变了 都走这里：只记日志，界面上只说一句人话
             result.Error = "检查更新失败，稍后再试";
-            Log.Error("检查更新失败", ex);
+            Log.Error("检查更新失败（" + source + "）", ex);
             return result;
         }
     } }
 
-    private static async Task<string> GetJsonAsync(string url, CancellationToken ct)
+    private static async Task<string> GetJsonAsync(string url, CancellationToken ct, string source = null)
     { using (Watching.Common.Trace.Enter("UpdateAsset.GetJsonAsync")) {
-        using (var http = CreateApiClient())
+        using (var http = CreateApiClient(source))
         using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
         {
             // 404（还没发 Release）/ 403（未认证限流）都当成「没有数据」，不打日志吓人
@@ -580,14 +643,23 @@ public static class UpdateChecker
         }
     } }
 
-    private static HttpClient CreateApiClient()
+    private static HttpClient CreateApiClient(string source = null)
     { using (Watching.Common.Trace.Enter("UpdateAsset.CreateApiClient")) {
         var http = new HttpClient { Timeout = CheckTimeout };
         try
         {
             // gitee 对没有 UA 的请求不太友好，显式带上（顺便让对面知道这不是爬虫）
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Watching-Updater/1.0");
-            http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            // GitHub API 要求 Accept，也认 application/json；加上 vnd.github 版本头
+            if (source == SourceGithub)
+            {
+                http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+                http.DefaultRequestHeaders.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+            }
+            else
+            {
+                http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            }
         }
         catch { }
         return http;

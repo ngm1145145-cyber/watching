@@ -111,6 +111,12 @@ public sealed class AppConfig
     /// </summary>
     public bool DeltaEnabled { get; set; } = true;
 
+    /// <summary>
+    /// 在线升级的更新源：gitee（默认）/ github / auto（两家都查，取版本号高的）。
+    /// 缺省或非法值都按 gitee 处理（<see cref="UpdateChecker.NormalizeSource"/>）。
+    /// </summary>
+    public string UpdateSource { get; set; } = "gitee";
+
     // ---------------- 自动录屏（服务端只录，客户端才看）----------------
 
     /// <summary>是否启用自动录屏（默认关闭：隐私优先，必须由用户显式打开）。</summary>
@@ -344,6 +350,9 @@ public sealed class AppConfig
             RecordMaxWidth = Compat.Clamp(RecordMaxWidth, 320, 7680);
         // 阈值下限 8（再小等于每帧都写）、上限 1728（缩略图的 25%，再大等于永不写）
         RecordChangeThreshold = Compat.Clamp(RecordChangeThreshold, 8, 1728);
+
+        // 在线升级的更新源：只接受 gitee / github / auto，其它一律回退 gitee
+        UpdateSource = UpdateChecker.NormalizeSource(UpdateSource);
 
         // 文件访问先只读：即使有人手改了 config.json 写成 false，也强制回 true
         FileReadOnly = true;

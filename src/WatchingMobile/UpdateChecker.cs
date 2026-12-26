@@ -75,6 +75,12 @@ public sealed class UpdateCheck
 
     /// <summary>有新版本但没有 apk 附件。</summary>
     public bool NoPackageForPlatform => Ok && HasUpdate && Asset == null;
+
+    /// <summary>结果来自哪个源（gitee / github）。</summary>
+    public string Source { get; set; }
+
+    /// <summary>源的中文名。</summary>
+    public string SourceLabel => Source == UpdateChecker.SourceGithub ? "GitHub" : "Gitee";
 }
 
 /// <summary>下载结果。</summary>
@@ -111,6 +117,46 @@ public static class UpdateChecker
     private const string ReleasesApiUrl =
         "https://gitee.com/api/v5/repos/" + RepoOwner + "/" + RepoName +
         "/releases?per_page=100&direction=desc";
+
+    /// <summary>GitHub 仓库（owner 和 gitee 同名）。</summary>
+    private const string GithubRepoOwner = "ngm1145145-cyber";
+
+    private const string GithubLatestApiUrl =
+        "https://api.github.com/repos/" + GithubRepoOwner + "/" + RepoName + "/releases/latest";
+
+    private const string GithubReleasesApiUrl =
+        "https://api.github.com/repos/" + GithubRepoOwner + "/" + RepoName + "/releases?per_page=100";
+
+    /// <summary>更新源：gitee（默认）/ github / auto（两家都查，取版本号高的）。</summary>
+    public const string SourceGitee = "gitee";
+    public const string SourceGithub = "github";
+    public const string SourceAuto = "auto";
+
+    /// <summary>安卓的 SharedPreferences 里保存更新源的 key（和 MainActivity 的 PrefsName = "watching" 一致）。</summary>
+    public const string SourcePrefKey = "updateSource";
+
+    /// <summary>把 updateSource 规整成合法值（不合法回退 gitee）。</summary>
+    public static string NormalizeSource(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return SourceGitee;
+        var v = value.Trim().ToLowerInvariant();
+        if (v == SourceGithub || v == SourceAuto || v == SourceGitee) return v;
+        return SourceGitee;
+    }
+
+    private static string ReadSource(Context context)
+    {
+        try
+        {
+            if (context != null)
+            {
+                var prefs = context.GetSharedPreferences("watching", Android.Content.FileCreationMode.Private);
+                return NormalizeSource(prefs.GetString(SourcePrefKey, SourceGitee));
+            }
+        }
+        catch { }
+        return SourceGitee;
+    }
 
     /// <summary>检查更新的超时：5 秒（网络慢就当失败，不阻塞界面）。</summary>
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(5);
@@ -222,25 +268,47 @@ public static class UpdateChecker
     /// <summary>查 gitee 上最新的 Release 并和本地版本比；不抛异常（失败返回 Ok=false + 人话）。</summary>
     public static async Task<UpdateCheck> CheckAsync(Context context, CancellationToken ct = default(CancellationToken))
     {
-        var result = new UpdateCheck { Ok = false, LocalVersion = LocalVersion(context) };
+        var source = ReadSource(context);
+        if (source == SourceGithub) return await CheckFromSourceAsync(context, SourceGithub, ct).ConfigureAwait(false);
+        if (source == SourceAuto)
+        {
+            // 两家都查，取版本号高的；一家失败用另一家
+            var a = await CheckFromSourceAsync(context, SourceGitee, ct).ConfigureAwait(false);
+            var b = await CheckFromSourceAsync(context, SourceGithub, ct).ConfigureAwait(false);
+            if (!b.Ok) return a;
+            if (!a.Ok) return b;
+            if (CompareVersions(b.LatestVersion, a.LatestVersion) > 0) return b;
+            return a;
+        }
+        return await CheckFromSourceAsync(context, SourceGitee, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>查某个源（gitee 或 github）的最新 Release 并和本地版本比；不抛异常。</summary>
+    public static async Task<UpdateCheck> CheckFromSourceAsync(Context context, string source, CancellationToken ct = default(CancellationToken))
+    {
+        source = source == SourceGithub ? SourceGithub : SourceGitee;
+        var result = new UpdateCheck { Ok = false, LocalVersion = LocalVersion(context), Source = source };
 
         try
         {
             ReleaseInfo release = null;
+            string latestUrl = source == SourceGithub ? GithubLatestApiUrl : LatestApiUrl;
+            string listUrl = source == SourceGithub ? GithubReleasesApiUrl : ReleasesApiUrl;
+            string label = source == SourceGithub ? "GitHub" : "gitee";
 
-            var json = await GetJsonAsync(LatestApiUrl, ct).ConfigureAwait(false);
+            var json = await GetJsonAsync(latestUrl, ct, source).ConfigureAwait(false);
             release = ParseSingle(json);
 
             if (release == null || string.IsNullOrWhiteSpace(release.TagName))
             {
-                Log.Info(LogTag, "检查更新：latest 没数据，改用 releases 列表");
-                json = await GetJsonAsync(ReleasesApiUrl, ct).ConfigureAwait(false);
+                Log.Info(LogTag, "检查更新（" + label + "）：latest 没数据，改用 releases 列表");
+                json = await GetJsonAsync(listUrl, ct, source).ConfigureAwait(false);
                 release = PickNewest(ParseList(json));
             }
 
             if (release == null || string.IsNullOrWhiteSpace(release.TagName))
             {
-                Log.Info(LogTag, "检查更新：gitee 上没有可用的 Release");
+                Log.Info(LogTag, "检查更新：" + label + " 上没有可用的 Release");
                 result.Error = "检查更新失败，稍后再试";
                 return result;
             }
@@ -251,7 +319,7 @@ public static class UpdateChecker
             result.HasUpdate = IsNewer(release.TagName, result.LocalVersion);
             result.Asset = PickApk(release);
 
-            Log.Info(LogTag, $"检查更新：本地 {result.LocalVersion} / 线上 {release.TagName} / " +
+            Log.Info(LogTag, $"检查更新（{label}）：本地 {result.LocalVersion} / 线上 {release.TagName} / " +
                              (result.Asset == null ? "没有 apk 附件" : "匹配到 " + result.Asset.Name));
             return result;
         }
@@ -268,17 +336,24 @@ public static class UpdateChecker
         }
     }
 
-    private static async Task<string> GetJsonAsync(string url, CancellationToken ct)
+    private static async Task<string> GetJsonAsync(string url, CancellationToken ct, string source = null)
     {
-        using (var resp = await ApiHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
-                   .ConfigureAwait(false))
+        using (var req = new HttpRequestMessage(HttpMethod.Get, url))
         {
-            if (!resp.IsSuccessStatusCode)
+            // GitHub API 的推荐 Accept（也认 application/json；给 GitHub 时带 vnd 头）
+            if (source == SourceGithub)
+                req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+
+            using (var resp = await ApiHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
+                       .ConfigureAwait(false))
             {
-                Log.Info(LogTag, $"检查更新：{url} 返回 {(int)resp.StatusCode}");
-                return null;
+                if (!resp.IsSuccessStatusCode)
+                {
+                    Log.Info(LogTag, $"检查更新：{url} 返回 {(int)resp.StatusCode}");
+                    return null;
+                }
+                return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
             }
-            return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
         }
     }
 
