@@ -9,8 +9,8 @@
     <RootNamespace>Watching.Mobile</RootNamespace>
     <AssemblyName>WatchingMobile</AssemblyName>
     <ApplicationId>com.watching.mobile</ApplicationId>
-    <ApplicationVersion>9</ApplicationVersion>
-    <ApplicationDisplayVersion>1.0.24</ApplicationDisplayVersion>
+    <ApplicationVersion>10</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.25</ApplicationDisplayVersion>
 
     <!-- 直接产出可安装的 APK -->
     <AndroidPackageFormat>apk</AndroidPackageFormat>

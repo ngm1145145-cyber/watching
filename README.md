@@ -54,7 +54,7 @@
 | `WatchingServer-win-x64-framework.zip` | 45.5 MB | 同上，但目标机需装 .NET 10 桌面运行时 |
 | `WatchingClient-win-x64-framework.zip` | 45.1 MB | 同上，但目标机需装 .NET 10 桌面运行时 |
 | `WatchingWin7-Server.zip` / `WatchingWin7-Client.zip` | 各 45.6 MB | **Windows 7 / 8 / 8.1**：net48 版，需 .NET Framework 4.8 |
-| `WatchingMobile-1.0.24.apk` | 40.5 MB | 安卓手机 |
+| `WatchingMobile-1.0.25.apk` | 40.5 MB | 安卓手机 |
 
 > **7z 包说明**：自包含版 zip 超过 100MB（gitee 单文件上限），所以同时提供了 **7z 压缩包**
 > （`-mx=9` 最高压缩，体积约 76 MB）。用 7-Zip / WinRAR 解压即可。
@@ -280,7 +280,7 @@ WatchingClient.exe --connect 192.168.1.8:8899 --password 1234
 
 ### 3️⃣ 在 B（手机）上看
 
-**方式一：装 APK（推荐）** —— 把 `WatchingMobile-1.0.24.apk` 传到手机安装。
+**方式一：装 APK（推荐）** —— 把 `WatchingMobile-1.0.25.apk` 传到手机安装。
 打开 App → 填 `192.168.1.8` 和端口 `8899` → 「开始观看」。
 
 **方式二：用浏览器** —— 手机浏览器打开 `http://192.168.1.8:8899/` → 「开始观看」，免安装。
